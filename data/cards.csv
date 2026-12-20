@@ -1,0 +1,28 @@
+Game Level,Name,effects,target interaction rules,purchase prices,play costs,intro deck quantities,appearance/drop-rates
+intro,nudge,push the the selected piece two spaces in any direction (to stay on the same color),,1,1,2,12
+intro,retreat,bring a selected piece to the first row of the board,,2,1,2,12
+intro,revival,bring a piece back onto the board,,2,2,2,12
+intro,add armor ,prevents a piece from being taken off the board once,,2,2,3,15
+intro,Insta-king ,turn the selected piece in to king ,,3,3,1,12
+intro,stock pile,Add 2 points to your account ,,5,0,1,7
+,wall off,make the selected piece in impossible to jump or move,,2,1,,10
+,brain wash,turn the selected piece to your side,,2,3,,10
+,bomb carcass ,the selected piece removes two points when jumped,,3,4,,6
+,king formula,during this game when ever one of your piece jumps opponent piece it is promoted to a king,,10,5,,2
+,banker,all point gain is doubled for this game,,First purchase is 7 but costs double each successive purchase,2,,2
+,,,,,,,
+,,,,,,,
+,,,,,,,
+,,,,,,,
+,,,,,,,
+,,,,,,,
+,,,,,,,
+,,,,,,,
+,,,,,,,
+,,,,,,,
+,,,,,,,
+,,,,,,,
+,,,,,,,
+,,,,,,,
+,,,,,,,
+,,,,,,,100

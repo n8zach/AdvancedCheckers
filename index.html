@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111522">
+  <title>Advanced Checkers</title>
+  <link rel="stylesheet" href="src/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div><p class="eyebrow">A CHECKERS ROGUELIKE</p><h1>Advanced <span>Checkers</span></h1></div>
+    <div class="top-actions"><span id="record" class="record"></span><button id="settings-toggle" class="button subtle" type="button">Settings</button><button id="debug-toggle" class="button subtle" type="button">Debug</button></div>
+  </header>
+  <main>
+    <div id="notice" class="notice" role="status" hidden></div>
+    <section id="settings" class="settings panel" hidden>
+      <h2>Game settings</h2>
+      <p>Changes apply when you start a new game.</p>
+      <form id="settings-form">
+        <label>Board size <select name="size"><option value="8">8 × 8</option><option value="6">6 × 6</option></select></label>
+        <label><input name="mandatoryCapture" type="checkbox"> Mandatory captures</label>
+        <label><input name="multiJump" type="checkbox"> Allow optional multiple jumps</label>
+        <button class="button" type="submit">Save settings</button>
+      </form>
+    </section>
+    <div class="game-layout">
+      <aside class="side-panel panel">
+        <div class="player-title"><div><p class="eyebrow">YOUR OPPONENT</p><h2>Computer</h2></div><span class="avatar light-piece"></span></div>
+        <div id="computer-info" class="player-info"></div>
+        <div class="divider"></div>
+        <h3>Computer hand</h3><div id="computer-hand" class="cards"></div>
+        <div class="side-bottom"><span id="computer-deck"></span></div>
+      </aside>
+      <section class="board-area">
+        <div class="board-heading"><div><p class="eyebrow">THE BOARD</p><h2 id="turn-label">Preparing game</h2></div><div id="turn-indicator" class="turn-indicator"></div></div>
+        <div id="board" class="board" aria-label="Checkers board"></div>
+        <p id="instruction" class="instruction">Select a piece to see its legal moves.</p>
+        <div class="board-actions"><button id="end-jump" class="button" type="button" hidden>End turn</button><button id="draw" class="button subtle" type="button">Offer draw</button><button id="new-game" class="button subtle" type="button">New game</button></div>
+      </section>
+      <aside class="side-panel panel">
+        <div class="player-title"><div><p class="eyebrow">YOU PLAY</p><h2>Dark</h2></div><span class="avatar dark-piece"></span></div>
+        <div id="human-info" class="player-info"></div>
+        <div class="divider"></div>
+        <h3>Your hand</h3><p class="hint">Play cards before moving.</p><div id="human-hand" class="cards"></div>
+        <div class="side-bottom"><span id="human-deck"></span></div>
+      </aside>
+    </div>
+    <section id="rewards" class="panel rewards" hidden></section>
+    <section id="debug" class="panel debug" hidden><h2>Game debug</h2><pre id="debug-output"></pre></section>
+  </main>
+  <script type="module" src="src/app.js"></script>
+</body>
+</html>

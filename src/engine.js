@@ -1,0 +1,213 @@
+// The engine mutates the supplied game and returns it from every command.
+// Rows increase from dark's home edge towards light's; playable cells have odd parity.
+const SIDES = ['dark', 'light'];
+const opposite = side => side === 'dark' ? 'light' : 'dark';
+const inside = (game, row, col) =>
+  Number.isInteger(row) && Number.isInteger(col) &&
+  row >= 0 && col >= 0 && row < game.size && col < game.size;
+const playable = (row, col) => (row + col) % 2 === 1;
+const pieceAt = (game, row, col) =>
+  game.pieces.find(piece => piece.row === row && piece.col === col);
+const free = (game, row, col) =>
+  inside(game, row, col) && !pieceAt(game, row, col);
+
+function assertSide(side) {
+  if (!SIDES.includes(side)) throw new Error('Invalid side');
+}
+
+export function createGame({ size = 8, mandatoryCapture = false, multiJump = true } = {}) {
+  if (size !== 6 && size !== 8) throw new Error('Size must be 6 or 8');
+  if (typeof mandatoryCapture !== 'boolean' || typeof multiJump !== 'boolean') {
+    throw new Error('Rule options must be boolean');
+  }
+  const game = {
+    size, mandatoryCapture, multiJump,
+    players: { dark: { wallet: 0, powers: {} }, light: { wallet: 0, powers: {} } },
+    pieces: [], captured: [],
+    turn: 'dark', winner: null, continuation: null,
+    captureReward: 1,
+  };
+  const homeRows = size === 8 ? 3 : 2;
+  for (const side of SIDES) {
+    let number = 0;
+    for (let row = 0; row < size; row++) {
+      if (side === 'dark' ? row >= homeRows : row < size - homeRows) continue;
+      for (let col = 0; col < size; col++) {
+        if (playable(row, col)) {
+          game.pieces.push({ id: `${side}-${++number}`, side, row, col, king: false, powers: {} });
+        }
+      }
+    }
+  }
+  return game;
+}
+
+function movesFor(game, piece, capturesOnly = false) {
+  if (piece.powers.wall) return [];
+  const moves = [];
+  const directions = piece.king ? [-1, 1] : [piece.side === 'dark' ? 1 : -1];
+  for (const dr of directions) {
+    for (const dc of [-1, 1]) {
+      const row = piece.row + dr;
+      const col = piece.col + dc;
+      if (!capturesOnly && free(game, row, col)) moves.push({ row, col, kind: 'move' });
+      if (!inside(game, row, col)) continue;
+      const target = pieceAt(game, row, col);
+      const endRow = piece.row + 2 * dr;
+      const endCol = piece.col + 2 * dc;
+      if (target && target.side !== piece.side && !target.powers.wall && free(game, endRow, endCol) &&
+          !game.continuation?.jumped.includes(target.id)) {
+        moves.push({ row: endRow, col: endCol, kind: 'capture', captureId: target.id });
+      }
+    }
+  }
+  if (!capturesOnly && piece.powers.nudge) {
+    // The intermediate cell has no effect on a nudge.
+    for (const [dr, dc] of [[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, -1], [1, 0], [1, 1]]) {
+      if (free(game, piece.row + 2 * dr, piece.col + 2 * dc)) {
+        moves.push({ row: piece.row + 2 * dr, col: piece.col + 2 * dc, kind: 'nudge' });
+      }
+    }
+  }
+  return moves;
+}
+
+export function getLegalMoves(game, pieceId) {
+  if (game.winner) return [];
+  const piece = game.pieces.find(item => item.id === pieceId);
+  if (!piece || piece.side !== game.turn ||
+      (game.continuation && game.continuation.pieceId !== pieceId)) return [];
+  if (game.continuation) return movesFor(game, piece, true);
+  if (game.mandatoryCapture &&
+      game.pieces.some(item => item.side === game.turn &&
+        movesFor(game, item, true).length > 0)) return movesFor(game, piece, true);
+  return movesFor(game, piece);
+}
+
+function updateWinner(game) {
+  const canMove = game.pieces.some(piece => piece.side === game.turn &&
+    movesFor(game, piece).length > 0);
+  game.winner = canMove ? null : opposite(game.turn);
+}
+
+function finishTurn(game) {
+  game.continuation = null;
+  game.turn = opposite(game.turn);
+  updateWinner(game);
+}
+
+export function endContinuation(game) {
+  if (!game.continuation || game.winner) throw new Error('No jump continuation to end');
+  finishTurn(game);
+  return game;
+}
+
+export function applyMove(game, pieceId, toRow, toCol, kind) {
+  const move = getLegalMoves(game, pieceId).find(item => item.row === toRow && item.col === toCol &&
+    (kind === undefined || item.kind === kind));
+  if (!move) throw new Error('Illegal move');
+  const piece = game.pieces.find(item => item.id === pieceId);
+  const jumped = game.continuation ? [...game.continuation.jumped] : [];
+  if (move.kind === 'capture') {
+    const target = game.pieces.find(item => item.id === move.captureId);
+    jumped.push(target.id);
+    if (target.powers.armor > 0) {
+      target.powers.armor--;
+      if (target.powers.armor === 0) delete target.powers.armor;
+    } else {
+      const bomb = target.powers.bomb || 0;
+      const capturer = game.players[piece.side];
+      if (bomb) capturer.wallet = Math.max(0, capturer.wallet - 1);
+      else awardPoints(game, piece.side, game.captureReward);
+      game.pieces.splice(game.pieces.indexOf(target), 1);
+      game.captured.push({ ...target, powers: {} });
+    }
+  }
+  piece.row = move.row;
+  piece.col = move.col;
+  const promotedOnRow = !piece.king &&
+    piece.row === (piece.side === 'dark' ? game.size - 1 : 0);
+  if (promotedOnRow || (move.kind === 'capture' && game.players[piece.side].powers.kingFormula)) {
+    piece.king = true;
+  }
+  game.continuation = null;
+  if (move.kind === 'capture' && game.multiJump && !promotedOnRow) {
+    game.continuation = { pieceId, jumped };
+    if (movesFor(game, piece, true).length) return game;
+    game.continuation = null;
+  }
+  finishTurn(game);
+  return game;
+}
+
+// Powers are explicit effects, not card definitions. Brainwash retains all powers.
+export function applyPower(game, pieceId, power, value = true) {
+  if (game.continuation) throw new Error('Cannot apply powers during a continuation');
+  const piece = game.pieces.find(item => item.id === pieceId);
+  if (!piece) throw new Error('Unknown piece');
+  if (power === 'brainwash') {
+    assertSide(value);
+    piece.side = value;
+  } else if (power === 'wall') {
+    if (piece.side !== game.turn || value !== true) throw new Error('Wall requires an own piece');
+    piece.powers.wall = true;
+  } else if (power === 'nudge') {
+    if (typeof value !== 'boolean') throw new Error('Nudge must be boolean');
+    if (value) piece.powers.nudge = true;
+    else delete piece.powers.nudge;
+  } else if (power === 'armor' || power === 'bomb') {
+    if (power === 'bomb' && value === true) value = 1;
+    if (!Number.isSafeInteger(value) || value < 0) throw new Error('Power value must be a nonnegative integer');
+    if (power === 'bomb') {
+      if (value) piece.powers.bomb = 1;
+    } else if (value) piece.powers.armor = value;
+    else delete piece.powers.armor;
+  } else {
+    throw new Error('Unknown power');
+  }
+  updateWinner(game);
+  return game;
+}
+
+export function applyPlayerPower(game, side, power) {
+  assertSide(side);
+  if (game.continuation) throw new Error('Cannot apply powers during a continuation');
+  if (power !== 'banker' && power !== 'kingFormula') throw new Error('Unknown player power');
+  game.players[side].powers[power] = true;
+  return game;
+}
+
+// Use for all positive gains, including stock pile awards.
+export function awardPoints(game, side, amount) {
+  assertSide(side);
+  if (!Number.isSafeInteger(amount) || amount < 0) throw new Error('Amount must be a nonnegative integer');
+  const player = game.players[side];
+  player.wallet += amount * (player.powers.banker ? 2 : 1);
+  return game;
+}
+
+// Revive into the nearest available row to the side's home edge, breaking ties
+// by distance to the captured column, then by column. Cost is paid by its opponent.
+export function revive(game, side, pieceId, cost = 1) {
+  assertSide(side);
+  if (game.continuation) throw new Error('Cannot revive during a continuation');
+  if (!Number.isSafeInteger(cost) || cost < 0) throw new Error('Cost must be a nonnegative integer');
+  const index = game.captured.findIndex(piece => piece.id === pieceId && piece.side === side);
+  if (index < 0) throw new Error('Unknown captured piece');
+  const captured = game.captured[index];
+  let destination;
+  for (let distance = 0; distance < game.size && !destination; distance++) {
+    const row = side === 'dark' ? distance : game.size - 1 - distance;
+    const cols = Array.from({ length: game.size }, (_, col) => col)
+      .filter(col => playable(row, col) && free(game, row, col))
+      .sort((a, b) => Math.abs(a - captured.col) - Math.abs(b - captured.col) || a - b);
+    if (cols.length) destination = { row, col: cols[0] };
+  }
+  if (!destination) throw new Error('No available revival square');
+  game.captured.splice(index, 1);
+  game.pieces.push({ id: captured.id, side, ...destination, king: false, powers: {} });
+  const opponent = game.players[opposite(side)];
+  opponent.wallet = Math.max(0, opponent.wallet - cost);
+  updateWinner(game);
+  return game;
+}
