@@ -38,13 +38,19 @@
         <p id="instruction" class="instruction">Select a piece to see its legal moves.</p>
         <div class="board-actions"><button id="end-jump" class="button" type="button" hidden>End turn</button><button id="draw" class="button subtle" type="button">Offer draw</button><button id="new-game" class="button subtle" type="button">New game</button></div>
       </section>
-      <aside class="side-panel panel">
-        <div class="player-title"><div><p class="eyebrow">YOU PLAY</p><h2>Dark</h2></div><span class="avatar dark-piece"></span></div>
-        <div id="human-info" class="player-info"></div>
-        <div class="divider"></div>
-        <h3>Your hand</h3><p class="hint">Play cards before moving.</p><div id="human-hand" class="cards"></div>
-        <div class="side-bottom"><span id="human-deck"></span></div>
-      </aside>
+      <div class="human-column">
+        <aside class="side-panel panel">
+          <div class="player-title"><div><p class="eyebrow">YOU PLAY</p><h2>Dark</h2></div><span class="avatar dark-piece"></span></div>
+          <div id="human-info" class="player-info"></div>
+          <div class="divider"></div>
+          <h3>Your hand</h3><p class="hint">Play cards before moving.</p><div id="human-hand" class="cards"></div>
+          <div class="side-bottom"><span id="human-deck"></span></div>
+        </aside>
+        <section class="panel activity-panel" aria-labelledby="activity-heading">
+          <h2 id="activity-heading">Game activity</h2>
+          <div id="activity-log" class="activity-log" role="log" aria-live="polite" aria-relevant="additions" tabindex="0"></div>
+        </section>
+      </div>
     </div>
     <section id="rewards" class="panel rewards" hidden></section>
     <section id="debug" class="panel debug" hidden><h2>Game debug</h2><pre id="debug-output"></pre></section>

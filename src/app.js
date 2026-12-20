@@ -2,6 +2,7 @@ import { createGame, getLegalMoves, applyMove, endContinuation } from './engine.
 import { parseCards, offers, purchasePrice } from './cards.js';
 import { CONFIG, loadProgress, saveProgress, startHands, playFromHand, drawReplacements, finishGame } from './progression.js';
 import { applyCard, targets, homeSquares } from './effects.js';
+import { cardUnavailableReason, targetRejection, cardMessage, moveSnapshot, moveMessages } from './activity.js';
 
 const UI_CONFIG = Object.freeze({ computerDelayMs: 450, computerCardChance: 0.5, computerPurchaseChance: 0.5, computerContinueJumpChance: 0.5 });
 const $ = id => document.getElementById(id);
@@ -10,9 +11,19 @@ const randomItem = items => items[Math.floor(Math.random() * items.length)];
 const cardByName = name => cards.find(card => card.name === name);
 const sideName = side => side === 'dark' ? 'You' : 'Computer';
 
+function addActivity(message) {
+  const log = $('activity-log');
+  const follow = log.scrollHeight - log.scrollTop - log.clientHeight <= 8;
+  const entry = document.createElement('p');
+  entry.textContent = message;
+  log.append(entry);
+  if (follow) log.scrollTop = log.scrollHeight;
+}
+
 function showNotice(message) {
   $('notice').textContent = message;
   $('notice').hidden = !message;
+  if (message) addActivity(message);
 }
 
 function persist() {
@@ -34,6 +45,7 @@ function startGame() {
   selectedPiece = selectedCard = retreatPiece = null;
   $('rewards').hidden = true;
   showNotice('');
+  addActivity('A new game started. You play dark.');
   render();
 }
 
@@ -107,8 +119,12 @@ function render() {
         hidden.textContent = 'Hidden card';
         container.append(hidden);
       } else {
-        const available = phase === 'playing' && game.turn === side && !game.continuation && player.wallet >= card.cost && targets(game, side, name).length > 0;
-        const button = cardButton(card, () => selectCard(index), !available);
+        const reason = cardUnavailableReason(game, side, card, phase);
+        const button = cardButton(card, () => selectCard(index));
+        if (reason) {
+          button.setAttribute('aria-disabled', 'true');
+          button.title = reason;
+        }
         if (selectedCard?.index === index) button.classList.add('selected-card');
         container.append(button);
       }
@@ -128,13 +144,15 @@ function render() {
 }
 
 function selectCard(index) {
+  const card = cardByName(piles.dark.hand[index]);
+  const reason = cardUnavailableReason(game, 'dark', card, phase);
+  if (reason) return addActivity(reason);
   if (selectedCard?.index === index) {
     selectedCard = retreatPiece = null;
     $('instruction').textContent = 'Play a card or select a piece to move.';
     render();
     return;
   }
-  const card = cardByName(piles.dark.hand[index]);
   selectedPiece = retreatPiece = null;
   selectedCard = { ...card, index };
   const available = targets(game, 'dark', card.name);
@@ -145,8 +163,10 @@ function selectCard(index) {
 
 function playHumanCard(target) {
   try {
+    const message = cardMessage(game, 'dark', selectedCard, target);
     applyCard(game, 'dark', selectedCard, target);
     playFromHand(piles.dark, selectedCard.index);
+    addActivity(message);
     selectedCard = retreatPiece = null;
     syncWallets();
     $('instruction').textContent = 'Play another card or select a piece to move.';
@@ -155,11 +175,20 @@ function playHumanCard(target) {
 }
 
 function boardClick(row, col) {
-  if (phase !== 'playing' || game.turn !== 'dark') return;
+  if (phase !== 'playing') return addActivity('The game is over. Start a new game to play.');
+  if (game.turn !== 'dark') return addActivity("Wait for your turn to move or play a card.");
   const piece = game.pieces.find(item => item.row === row && item.col === col);
   if (selectedCard) {
-    if (retreatPiece) return playHumanCard({ kind: 'piece', pieceId: retreatPiece, row, col });
-    if (!piece || !targets(game, 'dark', selectedCard.name).some(target => target.pieceId === piece.id)) return;
+    if (retreatPiece) {
+      if (!homeSquares(game, 'dark').some(square => square.row === row && square.col === col)) {
+        return addActivity('Choose a highlighted empty square on your home row for Retreat.');
+      }
+      return playHumanCard({ kind: 'piece', pieceId: retreatPiece, row, col });
+    }
+    if (selectedCard.name === 'revival') return addActivity('Choose a captured piece from your hand area to revive.');
+    if (!piece || !targets(game, 'dark', selectedCard.name).some(target => target.pieceId === piece.id)) {
+      return addActivity(targetRejection('dark', selectedCard.name, piece));
+    }
     if (selectedCard.name === 'retreat') {
       retreatPiece = piece.id;
       $('instruction').textContent = 'Choose a highlighted empty square on your home row.';
@@ -171,7 +200,10 @@ function boardClick(row, col) {
     try {
       const options = getLegalMoves(game, selectedPiece).filter(move => move.row === row && move.col === col);
       const kind = options.length > 1 ? (confirm('Capture the jumped piece? Choose Cancel to use Nudge without capturing.') ? 'capture' : 'nudge') : options[0].kind;
+      const move = { ...options.find(option => option.kind === kind), pieceId: selectedPiece };
+      const before = moveSnapshot(game, move);
       applyMove(game, selectedPiece, row, col, kind);
+      for (const message of moveMessages(game, 'dark', move, before)) addActivity(message);
       syncWallets();
       if (game.continuation) {
         selectedPiece = game.continuation.pieceId;
@@ -188,6 +220,14 @@ function boardClick(row, col) {
   } else if (piece && piece.side === 'dark' && getLegalMoves(game, piece.id).length) {
     selectedPiece = piece.id;
     render();
+  } else if (piece?.side === 'dark' && piece.powers.wall) {
+    addActivity("Walled pieces can't move.");
+  } else if (selectedPiece) {
+    addActivity('Choose a highlighted legal destination or another movable piece.');
+  } else if (piece?.side === 'dark') {
+    addActivity('That piece has no legal moves right now.');
+  } else {
+    addActivity('Choose one of your movable pieces.');
   }
 }
 
@@ -195,6 +235,7 @@ function computerTurn() {
   if (phase !== 'playing' || game.turn !== 'light') return;
   if (game.continuation && Math.random() >= UI_CONFIG.computerContinueJumpChance) {
     endContinuation(game);
+    addActivity('The computer ended its jump.');
     drawReplacements(piles.light);
     if (game.winner) return finish(game.winner);
     render();
@@ -207,8 +248,10 @@ function computerTurn() {
       if (game.players.light.wallet < card.cost || !choices.length || Math.random() >= UI_CONFIG.computerCardChance) continue;
       const target = { ...randomItem(choices) };
       if (card.name === 'retreat') Object.assign(target, randomItem(homeSquares(game, 'light')));
+      const message = cardMessage(game, 'light', card, target);
       applyCard(game, 'light', card, target);
       playFromHand(piles.light, index);
+      addActivity(message);
       syncWallets();
       if (game.winner) return finish(game.winner);
     }
@@ -216,7 +259,9 @@ function computerTurn() {
   const moves = game.pieces.filter(piece => piece.side === 'light').flatMap(piece => getLegalMoves(game, piece.id).map(move => ({ pieceId: piece.id, ...move })));
   if (!moves.length) return finish('dark');
   const move = randomItem(moves);
+  const before = moveSnapshot(game, move);
   applyMove(game, move.pieceId, move.row, move.col, move.kind);
+  for (const message of moveMessages(game, 'light', move, before)) addActivity(message);
   syncWallets();
   if (!game.continuation) drawReplacements(piles.light);
   if (game.winner) return finish(game.winner);
@@ -241,6 +286,7 @@ function finish(result) {
   phase = 'rewards';
   selectedPiece = selectedCard = retreatPiece = null;
   $('instruction').textContent = result === 'draw' ? 'Draw agreed.' : result === 'dark' ? 'You won!' : 'The computer won.';
+  addActivity($('instruction').textContent);
   if (result !== 'draw') {
     const options = offers(cards);
     const computerChoice = randomItem(offers(cards));
@@ -333,6 +379,7 @@ async function initialize() {
     $('end-jump').addEventListener('click', () => {
       if (phase !== 'playing' || game.turn !== 'dark' || !game.continuation) return;
       endContinuation(game);
+      addActivity('You ended your jump.');
       drawReplacements(piles.dark);
       selectedPiece = null;
       $('instruction').textContent = 'Select a piece to see its legal moves.';
@@ -342,7 +389,7 @@ async function initialize() {
     });
     $('new-game').addEventListener('click', () => {
       if (phase === 'playing' && !confirm('Abandon this game? This counts as a loss and resets both decks and wallets.')) return;
-      if (phase === 'playing') { finishGame(progress, cards, 'light'); persist(); }
+      if (phase === 'playing') { finishGame(progress, cards, 'light'); persist(); addActivity('You abandoned the game.'); }
       startGame();
     });
     startGame();

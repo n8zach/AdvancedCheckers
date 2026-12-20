@@ -3,6 +3,8 @@ import { applyPower, revive } from './engine.js';
 export const EFFECT_CONFIG = Object.freeze({ stockPileGain: 2, revivalPenalty: 1 });
 const own = (game, side) => game.pieces.filter(piece => piece.side === side);
 const opponent = side => side === 'dark' ? 'light' : 'dark';
+const targetable = (game, side) => own(game, side).filter(piece => !piece.powers.wall);
+const pieceTargets = pieces => pieces.map(piece => ({ kind: 'piece', pieceId: piece.id }));
 
 export function homeSquares(game, side) {
   const row = side === 'dark' ? 0 : game.size - 1;
@@ -14,10 +16,12 @@ export function targets(game, side, name) {
   switch (name) {
     case 'stock pile': case 'king formula': case 'banker': return [{ kind: 'player' }];
     case 'revival': return game.captured.filter(piece => piece.side === side).map(piece => ({ kind: 'captured', pieceId: piece.id }));
-    case 'brain wash': return own(game, opponent(side)).map(piece => ({ kind: 'piece', pieceId: piece.id }));
-    case 'retreat': return homeSquares(game, side).length ? own(game, side).filter(piece => !piece.powers.wall).map(piece => ({ kind: 'piece', pieceId: piece.id })) : [];
-    case 'nudge': case 'add armor': case 'insta-king': case 'wall off': case 'bomb carcass':
-      return own(game, side).map(piece => ({ kind: 'piece', pieceId: piece.id }));
+    case 'brain wash': return pieceTargets(targetable(game, opponent(side)));
+    case 'retreat': return homeSquares(game, side).length ? pieceTargets(targetable(game, side)) : [];
+    case 'nudge': return pieceTargets(targetable(game, side).filter(piece => !piece.powers.nudge));
+    case 'insta-king': return pieceTargets(targetable(game, side).filter(piece => !piece.king));
+    case 'add armor': case 'wall off': case 'bomb carcass':
+      return pieceTargets(targetable(game, side));
     default: return [];
   }
 }
