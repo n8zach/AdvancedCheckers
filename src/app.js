@@ -4,10 +4,11 @@ import { CONFIG, loadProgress, saveProgress, startHands, playFromHand, drawRepla
 import { applyCard, targets, cardDefinition } from './effects.js';
 import { moveDefinition } from './card-effects/index.js';
 import { cardUnavailableReason, targetRejection, cardMessage, moveSnapshot, moveMessages } from './activity.js';
+import { searchStrategy } from './computer-strategy.js';
 
-const UI_CONFIG = Object.freeze({ computerDelayMs: 450, computerCardChance: 0.5, computerPurchaseChance: 0.5, computerContinueJumpChance: 0.5 });
+const UI_CONFIG = Object.freeze({ computerDelayMs: 450, computerPurchaseChance: 0.5 });
 const $ = id => document.getElementById(id);
-let cards, progress, game, piles, selectedPiece, selectedCard, retreatPiece, phase = 'loading', generation = 0, purchaseOffers = [];
+let cards, progress, game, piles, computerDifficulty, selectedPiece, selectedCard, retreatPiece, phase = 'loading', generation = 0, purchaseOffers = [];
 const randomItem = items => items[Math.floor(Math.random() * items.length)];
 const cardByName = name => cards.find(card => card.name === name);
 
@@ -38,6 +39,7 @@ function syncWallets() {
 function startGame() {
   generation++;
   game = createGame(progress.settings);
+  computerDifficulty = progress.settings.computerDifficulty;
   for (const side of ['dark', 'light']) game.players[side].wallet = progress.players[side].wallet;
   game.captureReward = CONFIG.captureReward;
   piles = startHands(progress);
@@ -237,7 +239,9 @@ function boardClick(row, col) {
 
 function computerTurn() {
   if (phase !== 'playing' || game.turn !== 'light') return;
-  if (game.continuation && Math.random() >= UI_CONFIG.computerContinueJumpChance) {
+  const action = searchStrategy({ game, hand: piles.light.hand, cardByName, difficulty: computerDifficulty });
+  if (!action) return finish('dark');
+  if (action.type === 'end') {
     endContinuation(game);
     addActivity('The computer ended its jump.');
     drawReplacements(piles.light);
@@ -245,25 +249,18 @@ function computerTurn() {
     render();
     return;
   }
-  if (!game.continuation) {
-    for (let index = piles.light.hand.length - 1; index >= 0; index--) {
-      const card = cardByName(piles.light.hand[index]);
-      const choices = targets(game, 'light', card.name);
-      if (game.players.light.wallet < card.cost || !choices.length || Math.random() >= UI_CONFIG.computerCardChance) continue;
-      const target = { ...randomItem(choices) };
-      const destinations = cardDefinition(card.name).destinations;
-      if (destinations) Object.assign(target, randomItem(destinations(game, 'light')));
-      const message = cardMessage(game, 'light', card, target);
-      applyCard(game, 'light', card, target);
-      playFromHand(piles.light, index);
-      addActivity(message);
-      syncWallets();
-      if (game.winner) return finish(game.winner);
-    }
+  if (action.type === 'card') {
+    const message = cardMessage(game, 'light', action.card, action.target);
+    applyCard(game, 'light', action.card, action.target);
+    playFromHand(piles.light, action.index);
+    addActivity(message);
+    syncWallets();
+    if (game.winner) return finish(game.winner);
+    render();
+    scheduleComputer();
+    return;
   }
-  const moves = game.pieces.filter(piece => piece.side === 'light').flatMap(piece => getLegalMoves(game, piece.id).map(move => ({ pieceId: piece.id, ...move })));
-  if (!moves.length) return finish('dark');
-  const move = randomItem(moves);
+  const move = action;
   const before = moveSnapshot(game, move);
   applyMove(game, move.pieceId, move.row, move.col, move.kind);
   for (const message of moveMessages(game, 'light', move, before)) addActivity(message);
@@ -370,9 +367,11 @@ async function initialize() {
     const form = $('settings-form');
     for (const name of ['mandatoryCapture', 'multiJump']) form.elements[name].checked = progress.settings[name];
     form.elements.size.value = progress.settings.size;
+    form.elements.computerDifficulty.value = progress.settings.computerDifficulty;
     form.addEventListener('submit', event => {
       event.preventDefault();
       progress.settings.size = Number(form.elements.size.value);
+      progress.settings.computerDifficulty = form.elements.computerDifficulty.value;
       for (const name of ['mandatoryCapture', 'multiJump']) progress.settings[name] = form.elements[name].checked;
       persist();
       $('settings').hidden = true;

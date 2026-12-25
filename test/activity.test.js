@@ -63,7 +63,7 @@ for (const size of [6, 8]) test(`${size}x${size} board places dark below light a
     'human-hand', 'computer-hand', 'debug-output', 'instruction', 'settings-form', 'settings-toggle',
     'debug-toggle', 'settings', 'debug'];
   const elements = Object.fromEntries(ids.map(id => [id, new Element(id)]));
-  elements['settings-form'].elements = { mandatoryCapture: {}, multiJump: {}, size: {} };
+  elements['settings-form'].elements = { mandatoryCapture: {}, multiJump: {}, size: {}, computerDifficulty: {} };
   const csv = await readFile(new URL('../data/cards.csv', import.meta.url), 'utf8');
   const saved = {
     settings: { size, mandatoryCapture: false, multiJump: true, computerMayOfferDraw: false },
@@ -113,9 +113,11 @@ for (const size of [6, 8]) test(`${size}x${size} board places dark below light a
     assert.ok(afterMove.game.pieces.some(piece => piece.side === 'dark' && piece.row === toRow && piece.col === toCol));
     assert.ok(messages().some(message => message.startsWith('You moved')));
     assert.equal(timers.length, 1);
-    timers.shift()();
-    assert.ok(messages().some(message => message.includes('Computer applied Nudge')));
+    for (let count = 0; timers.length && count < 10; count++) timers.shift()();
     assert.ok(messages().some(message => message.startsWith('Computer moved')));
+    const afterComputer = JSON.parse(elements['debug-output'].textContent);
+    assert.equal(afterComputer.game.turn, 'dark');
+    assert.equal(afterComputer.piles.light.pendingDraws, 0);
   } finally {
     Object.assign(globalThis, originals);
     Math.random = originalRandom;

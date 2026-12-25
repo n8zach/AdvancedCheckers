@@ -13,6 +13,7 @@ import banker from './banker.js';
 const byName = new Map();
 const byMoveKind = new Map();
 const powers = new Map();
+const powerCards = new Map();
 
 export function registerCard(card) {
   if (!card.name || typeof card.targets !== 'function' || typeof card.apply !== 'function') throw new Error('Invalid card definition');
@@ -23,6 +24,7 @@ export function registerCard(card) {
     if (!['piece', 'player', 'game'].includes(scope) || !key || typeof set !== 'function') throw new Error(`Invalid power definition: ${card.name}`);
     if (powers.has(`${scope}:${key}`)) throw new Error(`Duplicate power definition: ${scope}:${key}`);
     powers.set(`${scope}:${key}`, card.power);
+    powerCards.set(`${scope}:${key}`, card);
   }
   byName.set(card.name, card);
   if (card.moveKind) byMoveKind.set(card.moveKind, card);
@@ -33,3 +35,4 @@ for (const card of [nudge, retreat, revival, addArmor, instaKing, stockPile, wal
 export const cardDefinition = name => byName.get(name);
 export const moveDefinition = kind => byMoveKind.get(kind);
 export const powerDefinition = (scope, key) => powers.get(`${scope}:${key}`);
+export const powerCardDefinition = (scope, key) => powerCards.get(`${scope}:${key}`);

@@ -5,7 +5,7 @@ export const CONFIG = Object.freeze({
   initialWallet: 0,
   captureReward: 1,
   sizes: [6, 8],
-  defaults: Object.freeze({ size: 8, mandatoryCapture: false, multiJump: true, computerMayOfferDraw: false })
+  defaults: Object.freeze({ size: 8, mandatoryCapture: false, multiJump: true, computerMayOfferDraw: false, computerDifficulty: 'normal' })
 });
 
 export function newProgress(cards) {
@@ -24,11 +24,12 @@ export function loadProgress(storage, cards) {
   const saved = JSON.parse(raw);
   const names = new Set(cards.map(card => card.name));
   if (!saved.players || !saved.stats || !saved.settings) throw new Error('Saved progress has an invalid format.');
+  if (saved.settings.computerDifficulty === undefined) saved.settings.computerDifficulty = CONFIG.defaults.computerDifficulty;
   for (const side of ['dark', 'light']) {
     const player = saved.players[side];
     if (!player || !Array.isArray(player.deck) || player.deck.some(name => !names.has(name)) || !Number.isFinite(player.wallet) || player.wallet < 0 || !Number.isInteger(player.bankerPurchases) || player.bankerPurchases < 0) throw new Error(`Saved ${side} progress is invalid or references missing cards.`);
   }
-  if (!CONFIG.sizes.includes(saved.settings.size) || ['mandatoryCapture', 'multiJump', 'computerMayOfferDraw'].some(key => typeof saved.settings[key] !== 'boolean') || ['wins', 'losses', 'draws'].some(key => !Number.isInteger(saved.stats[key]) || saved.stats[key] < 0)) throw new Error('Saved settings or statistics are invalid.');
+  if (!CONFIG.sizes.includes(saved.settings.size) || !['easy', 'normal', 'hard'].includes(saved.settings.computerDifficulty) || ['mandatoryCapture', 'multiJump', 'computerMayOfferDraw'].some(key => typeof saved.settings[key] !== 'boolean') || ['wins', 'losses', 'draws'].some(key => !Number.isInteger(saved.stats[key]) || saved.stats[key] < 0)) throw new Error('Saved settings or statistics are invalid.');
   return saved;
 }
 
