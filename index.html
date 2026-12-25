@@ -10,10 +10,20 @@
 <body>
   <header class="topbar">
     <div><p class="eyebrow">A CHECKERS ROGUELIKE</p><h1>Advanced <span>Checkers</span></h1></div>
-    <div class="top-actions"><span id="record" class="record"></span><button id="settings-toggle" class="button subtle" type="button">Settings</button><button id="debug-toggle" class="button subtle" type="button">Debug</button></div>
+    <div class="top-actions"><span id="record" class="record"></span><button id="online-toggle" class="button subtle" type="button">Play online</button><button id="settings-toggle" class="button subtle" type="button">Settings</button><button id="debug-toggle" class="button subtle" type="button">Debug</button></div>
   </header>
   <main>
     <div id="notice" class="notice" role="status" hidden></div>
+    <section id="online" class="online panel" hidden>
+      <h2>Play online</h2>
+      <p id="online-status">Host a game and share the code, or enter a friend’s code to join. The host plays dark. Online games use fresh decks and don’t affect your record.</p>
+      <div class="online-controls">
+        <button id="online-host" class="button" type="button">Host game</button>
+        <input id="online-code" type="text" maxlength="5" placeholder="Code" aria-label="Game code" autocomplete="off">
+        <button id="online-join" class="button" type="button">Join game</button>
+        <button id="online-leave" class="button subtle" type="button" hidden>Leave online game</button>
+      </div>
+    </section>
     <section id="settings" class="settings panel" hidden>
       <h2>Game settings</h2>
       <p>Changes apply when you start a new game.</p>
@@ -26,10 +36,10 @@
     </section>
     <div class="game-layout">
       <aside class="side-panel panel">
-        <div class="player-title"><div><p class="eyebrow">YOUR OPPONENT</p><h2>Computer</h2></div><span class="avatar light-piece"></span></div>
+        <div class="player-title"><div><p id="opponent-eyebrow" class="eyebrow">YOUR OPPONENT</p><h2 id="opponent-name">Computer</h2></div><span id="opponent-avatar" class="avatar light-piece"></span></div>
         <div id="computer-info" class="player-info"></div>
         <div class="divider"></div>
-        <h3>Computer hand</h3><div id="computer-hand" class="cards"></div>
+        <h3 id="opponent-hand-title">Computer hand</h3><div id="computer-hand" class="cards"></div>
         <div class="side-bottom"><span id="computer-deck"></span></div>
       </aside>
       <section class="board-area">
@@ -40,7 +50,7 @@
       </section>
       <div class="human-column">
         <aside class="side-panel panel">
-          <div class="player-title"><div><p class="eyebrow">YOU PLAY</p><h2>Dark</h2></div><span class="avatar dark-piece"></span></div>
+          <div class="player-title"><div><p class="eyebrow">YOU PLAY</p><h2 id="my-side">Dark</h2></div><span id="my-avatar" class="avatar dark-piece"></span></div>
           <div id="human-info" class="player-info"></div>
           <div class="divider"></div>
           <h3>Your hand</h3><p class="hint">Play cards before moving.</p><div id="human-hand" class="cards"></div>

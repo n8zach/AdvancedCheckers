@@ -18,7 +18,7 @@ export default {
         event.attacker.wallet = Math.max(0, event.attacker.wallet - 1);
       },
       captureNotice(event) {
-        event.messages.push(event.side === 'dark' ? 'The captured bomb cost you a point, if available.' : 'The captured bomb cost the computer a point, if available.');
+        event.messages.push(view => event.side === view.viewer ? 'The captured bomb cost you a point, if available.' : `The captured bomb cost ${view.foe} a point, if available.`);
       }
     }
   }

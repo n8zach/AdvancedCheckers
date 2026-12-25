@@ -32,8 +32,10 @@ export function targetRejection(side, name, piece, game) {
   return `That piece is not a valid target for ${label(name)}.`;
 }
 
-export function cardMessage(game, side, card, target) {
-  const actor = side === 'dark' ? 'You' : 'Computer';
+export const DEFAULT_VIEW = Object.freeze({ viewer: 'dark', foe: 'Computer' });
+
+export function cardMessage(game, side, card, target, view = DEFAULT_VIEW) {
+  const actor = side === view.viewer ? 'You' : view.foe;
   const piece = game.pieces.find(item => item.id === target.pieceId);
   const location = piece ? ` at ${square(piece.row, piece.col)}` : '';
   if (target.kind === 'piece') return `${actor} applied ${label(card.name)} to a piece${location}.`;
@@ -49,18 +51,19 @@ export function moveSnapshot(game, move) {
   return { row: piece.row, col: piece.col, king: piece.king, target: target ? { id: target.id, messages: notice.messages } : null };
 }
 
-export function moveMessages(game, side, move, before) {
-  const actor = side === 'dark' ? 'You' : 'Computer';
+export function moveMessages(game, side, move, before, view = DEFAULT_VIEW) {
+  const mine = side === view.viewer;
+  const actor = mine ? 'You' : view.foe;
   const messages = [`${actor} moved a piece from ${square(before.row, before.col)} to ${square(move.row, move.col)}${moveDefinition(move.kind)?.moveSuffix || ''}.`];
   if (before.target) {
     if (game.pieces.some(piece => piece.id === before.target.id)) {
-      messages.push(side === 'dark' ? "The computer's armor absorbed your jump." : 'Your armor absorbed the computer’s jump.');
+      messages.push(mine ? `${view.foe}'s armor absorbed your jump.` : `Your armor absorbed ${view.foe}’s jump.`);
     } else {
-      messages.push(side === 'dark' ? 'You captured a piece.' : 'Your piece was captured.');
-      messages.push(...before.target.messages);
+      messages.push(mine ? 'You captured a piece.' : 'Your piece was captured.');
+      messages.push(...before.target.messages.map(message => typeof message === 'function' ? message(view) : message));
     }
   }
   const piece = game.pieces.find(item => item.id === move.pieceId);
-  if (!before.king && piece?.king) messages.push(side === 'dark' ? 'Your piece became a king.' : 'A computer piece became a king.');
+  if (!before.king && piece?.king) messages.push(mine ? 'Your piece became a king.' : `${view.foe}’s piece became a king.`);
   return messages;
 }

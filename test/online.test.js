@@ -1,0 +1,127 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+class Element {
+  constructor(id = '') {
+    this.id = id;
+    this.children = [];
+    this.attributes = {};
+    this.listeners = {};
+    this.style = {};
+    this.classList = { values: new Set(), add(name) { this.values.add(name); }, contains(name) { return this.values.has(name); } };
+    this.scrollTop = 0;
+    this.clientHeight = 40;
+  }
+  get scrollHeight() { return this.children.length * 20; }
+  append(...children) { this.children.push(...children); }
+  replaceChildren(...children) { this.children = children; }
+  setAttribute(name, value) { this.attributes[name] = value; }
+  addEventListener(name, callback) { this.listeners[name] = callback; }
+  click() { if (!this.disabled) this.listeners.click?.(); }
+}
+
+const ids = ['activity-log', 'notice', 'rewards', 'record', 'turn-label', 'turn-indicator', 'end-jump', 'draw', 'new-game', 'board',
+  'human-info', 'computer-info', 'human-deck', 'computer-deck', 'human-hand', 'computer-hand', 'debug-output', 'instruction',
+  'settings-form', 'settings-toggle', 'debug-toggle', 'settings', 'debug', 'online', 'online-toggle', 'online-host', 'online-join',
+  'online-code', 'online-leave', 'online-status', 'opponent-name', 'my-side', 'my-avatar', 'opponent-avatar', 'opponent-hand-title'];
+
+function makeDocument() {
+  const elements = Object.fromEntries(ids.map(id => [id, new Element(id)]));
+  elements['settings-form'].elements = { mandatoryCapture: {}, multiJump: {}, size: {} };
+  elements['online-code'].value = '';
+  return { elements, getElementById: id => elements[id], createElement: () => new Element() };
+}
+
+test('host and guest play a synchronized online game with hidden hands', async () => {
+  const csv = await readFile(new URL('../data/cards.csv', import.meta.url), 'utf8');
+  const hostDoc = makeDocument();
+  const guestDoc = makeDocument();
+  const registry = new Map();
+  // Runs `fn` with the given document installed, so each app instance sees its own DOM.
+  const within = (doc, fn) => {
+    const previous = globalThis.document;
+    globalThis.document = doc;
+    try { return fn(); } finally { globalThis.document = previous; }
+  };
+  class FakePeer {
+    constructor(id) {
+      this.doc = globalThis.document;
+      this.handlers = {};
+      if (id) registry.set(id, this);
+      queueMicrotask(() => this.emit('open'));
+    }
+    on(name, callback) { this.handlers[name] = callback; }
+    emit(name, ...args) { within(this.doc, () => this.handlers[name]?.(...args)); }
+    connect(id) {
+      const host = registry.get(id);
+      const make = (peer, handlers = {}) => ({
+        open: true,
+        on(name, callback) { handlers[name] = callback; },
+        send(data) { setImmediate(() => within(this.remote.doc, () => this.remote.handlers.data?.(JSON.parse(JSON.stringify(data))))); },
+        close() {},
+        handlers, doc: peer.doc
+      });
+      const toHost = make(this);
+      const toGuest = make(host);
+      toHost.remote = toGuest;
+      toGuest.remote = toHost;
+      setImmediate(() => host.emit('connection', toGuest));
+      return toHost;
+    }
+    destroy() {}
+  }
+  const originals = { document: globalThis.document, fetch: globalThis.fetch, localStorage: globalThis.localStorage, setTimeout: globalThis.setTimeout, Peer: globalThis.Peer, confirm: globalThis.confirm };
+  globalThis.fetch = async () => ({ ok: true, text: async () => csv });
+  globalThis.localStorage = { getItem: () => null, setItem() {} };
+  globalThis.setTimeout = () => 0;
+  globalThis.Peer = FakePeer;
+  globalThis.confirm = () => true;
+  const settle = async () => { for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve)); };
+  try {
+    globalThis.document = hostDoc;
+    await import('../src/app.js?online-host');
+    await settle();
+    globalThis.document = guestDoc;
+    await import('../src/app.js?online-guest');
+    await settle();
+    globalThis.document = hostDoc;
+
+    within(hostDoc, () => hostDoc.elements['online-host'].click());
+    await settle();
+    const code = /: (\w{5})\./.exec(hostDoc.elements['online-status'].textContent)?.[1];
+    assert.ok(code, hostDoc.elements['online-status'].textContent);
+    globalThis.document = guestDoc;
+    guestDoc.elements['online-code'].value = code;
+    guestDoc.elements['online-join'].click();
+    await settle();
+    globalThis.document = hostDoc;
+
+    const text = doc => doc.elements['turn-label'].textContent;
+    assert.equal(text(hostDoc), 'Your turn');
+    assert.equal(text(guestDoc), 'Opponent’s turn');
+    assert.equal(guestDoc.elements['my-side'].textContent, 'Light');
+    assert.ok(guestDoc.elements['human-hand'].children.every(child => child.children.length === 2));
+    assert.ok(guestDoc.elements['computer-hand'].children.every(child => child.textContent === 'Hidden card'));
+
+    const square = (doc, row, col, size = 8) => doc.elements.board.children[doc === hostDoc ? (size - 1 - row) * size + size - 1 - col : row * size + col];
+    within(hostDoc, () => { square(hostDoc, 2, 1).click(); square(hostDoc, 3, 0).click(); });
+    await settle();
+    assert.equal(text(hostDoc), 'Opponent’s turn');
+    assert.equal(text(guestDoc), 'Your turn');
+    assert.ok(guestDoc.elements['activity-log'].children.some(entry => entry.textContent.startsWith('Opponent moved')));
+    assert.ok(hostDoc.elements['activity-log'].children.some(entry => entry.textContent.startsWith('You moved')));
+
+    within(hostDoc, () => square(hostDoc, 2, 3).click());
+    await settle();
+    assert.ok(hostDoc.elements['activity-log'].children.some(entry => entry.textContent === 'Wait for your turn to move or play a card.'));
+
+    within(guestDoc, () => { square(guestDoc, 5, 0).click(); square(guestDoc, 4, 1).click(); });
+    await settle();
+    assert.equal(text(hostDoc), 'Your turn');
+    assert.equal(text(guestDoc), 'Opponent’s turn');
+    assert.ok(hostDoc.elements['activity-log'].children.some(entry => entry.textContent.startsWith('Opponent moved')));
+  } finally {
+    Object.assign(globalThis, originals);
+  }
+});
