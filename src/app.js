@@ -1,7 +1,8 @@
-import { createGame, getLegalMoves, applyMove, endContinuation } from './engine.js';
-import { parseCards, offers, purchasePrice } from './cards.js';
+import { createGame, getLegalMoves, applyMove, endContinuation, moveBlockReason } from './engine.js';
+import { parseCards, offers, purchasePrice, recordPurchase } from './cards.js';
 import { CONFIG, loadProgress, saveProgress, startHands, playFromHand, drawReplacements, finishGame } from './progression.js';
-import { applyCard, targets, homeSquares } from './effects.js';
+import { applyCard, targets, cardDefinition } from './effects.js';
+import { moveDefinition } from './card-effects/index.js';
 import { cardUnavailableReason, targetRejection, cardMessage, moveSnapshot, moveMessages } from './activity.js';
 
 const UI_CONFIG = Object.freeze({ computerDelayMs: 450, computerCardChance: 0.5, computerPurchaseChance: 0.5, computerContinueJumpChance: 0.5 });
@@ -9,7 +10,6 @@ const $ = id => document.getElementById(id);
 let cards, progress, game, piles, selectedPiece, selectedCard, retreatPiece, phase = 'loading', generation = 0, purchaseOffers = [];
 const randomItem = items => items[Math.floor(Math.random() * items.length)];
 const cardByName = name => cards.find(card => card.name === name);
-const sideName = side => side === 'dark' ? 'You' : 'Computer';
 
 function addActivity(message) {
   const log = $('activity-log');
@@ -76,7 +76,7 @@ function render() {
   board.style.gridTemplateColumns = `repeat(${game.size}, 1fr)`;
   const moves = selectedPiece && !selectedCard ? getLegalMoves(game, selectedPiece) : [];
   const validTargets = selectedCard ? targets(game, 'dark', selectedCard.name) : [];
-  for (let row = 0; row < game.size; row++) for (let col = 0; col < game.size; col++) {
+  for (let row = game.size - 1; row >= 0; row--) for (let col = game.size - 1; col >= 0; col--) {
     const piece = game.pieces.find(item => item.row === row && item.col === col);
     const square = document.createElement('button');
     square.type = 'button';
@@ -84,7 +84,7 @@ function render() {
     square.setAttribute('aria-label', `Row ${row + 1}, column ${col + 1}${piece ? `, ${piece.side} ${piece.king ? 'king' : 'man'}` : ''}`);
     if (piece?.id === selectedPiece || piece?.id === retreatPiece) square.classList.add('selected');
     if (moves.some(move => move.row === row && move.col === col) ||
-      (retreatPiece && homeSquares(game, 'dark').some(pos => pos.row === row && pos.col === col)) ||
+      (retreatPiece && cardDefinition(selectedCard.name).destinations(game, 'dark').some(pos => pos.row === row && pos.col === col)) ||
       (!retreatPiece && piece && validTargets.some(target => target.kind === 'piece' && target.pieceId === piece.id))) square.classList.add('destination');
     if (piece) {
       const token = document.createElement('span');
@@ -130,12 +130,12 @@ function render() {
       }
     });
   }
-  if (selectedCard?.name === 'revival') {
+  if (selectedCard && cardDefinition(selectedCard.name).targetKind === 'captured') {
     const container = $('human-hand');
     for (const target of validTargets) {
       const button = document.createElement('button');
       button.className = 'button subtle';
-      button.textContent = `Revive ${target.pieceId}`;
+      button.textContent = cardDefinition(selectedCard.name).targetLabel?.(target.pieceId) || `Select ${target.pieceId}`;
       button.addEventListener('click', () => playHumanCard(target));
       container.append(button);
     }
@@ -157,7 +157,7 @@ function selectCard(index) {
   selectedCard = { ...card, index };
   const available = targets(game, 'dark', card.name);
   if (available[0]?.kind === 'player') return playHumanCard(available[0]);
-  $('instruction').textContent = card.name === 'revival' ? 'Choose a captured piece to revive.' : `Choose a highlighted piece for ${card.name}.`;
+  $('instruction').textContent = cardDefinition(card.name).selectionPrompt || `Choose a highlighted piece for ${card.name}.`;
   render();
 }
 
@@ -180,18 +180,21 @@ function boardClick(row, col) {
   const piece = game.pieces.find(item => item.row === row && item.col === col);
   if (selectedCard) {
     if (retreatPiece) {
-      if (!homeSquares(game, 'dark').some(square => square.row === row && square.col === col)) {
-        return addActivity('Choose a highlighted empty square on your home row for Retreat.');
+      const definition = cardDefinition(selectedCard.name);
+      if (!definition.destinations(game, 'dark').some(square => square.row === row && square.col === col)) {
+        return addActivity(definition.invalidDestination);
       }
       return playHumanCard({ kind: 'piece', pieceId: retreatPiece, row, col });
     }
-    if (selectedCard.name === 'revival') return addActivity('Choose a captured piece from your hand area to revive.');
-    if (!piece || !targets(game, 'dark', selectedCard.name).some(target => target.pieceId === piece.id)) {
-      return addActivity(targetRejection('dark', selectedCard.name, piece));
+    if (cardDefinition(selectedCard.name).targetKind === 'captured') {
+      return addActivity(cardDefinition(selectedCard.name).boardMessage || 'Choose a captured piece from your hand area.');
     }
-    if (selectedCard.name === 'retreat') {
+    if (!piece || !targets(game, 'dark', selectedCard.name).some(target => target.pieceId === piece.id)) {
+      return addActivity(targetRejection('dark', selectedCard.name, piece, game));
+    }
+    if (cardDefinition(selectedCard.name).destinations) {
       retreatPiece = piece.id;
-      $('instruction').textContent = 'Choose a highlighted empty square on your home row.';
+      $('instruction').textContent = cardDefinition(selectedCard.name).destinationPrompt;
       return render();
     }
     return playHumanCard({ kind: 'piece', pieceId: piece.id });
@@ -199,7 +202,8 @@ function boardClick(row, col) {
   if (selectedPiece && getLegalMoves(game, selectedPiece).some(move => move.row === row && move.col === col)) {
     try {
       const options = getLegalMoves(game, selectedPiece).filter(move => move.row === row && move.col === col);
-      const kind = options.length > 1 ? (confirm('Capture the jumped piece? Choose Cancel to use Nudge without capturing.') ? 'capture' : 'nudge') : options[0].kind;
+      const alternate = options.find(option => option.kind !== 'capture') || options[1];
+      const kind = options.length > 1 ? (confirm(moveDefinition(alternate.kind)?.choicePrompt || 'Use the capture move?') ? 'capture' : alternate.kind) : options[0].kind;
       const move = { ...options.find(option => option.kind === kind), pieceId: selectedPiece };
       const before = moveSnapshot(game, move);
       applyMove(game, selectedPiece, row, col, kind);
@@ -220,8 +224,8 @@ function boardClick(row, col) {
   } else if (piece && piece.side === 'dark' && getLegalMoves(game, piece.id).length) {
     selectedPiece = piece.id;
     render();
-  } else if (piece?.side === 'dark' && piece.powers.wall) {
-    addActivity("Walled pieces can't move.");
+  } else if (piece?.side === 'dark' && moveBlockReason(game, piece)) {
+    addActivity(moveBlockReason(game, piece));
   } else if (selectedPiece) {
     addActivity('Choose a highlighted legal destination or another movable piece.');
   } else if (piece?.side === 'dark') {
@@ -247,7 +251,8 @@ function computerTurn() {
       const choices = targets(game, 'light', card.name);
       if (game.players.light.wallet < card.cost || !choices.length || Math.random() >= UI_CONFIG.computerCardChance) continue;
       const target = { ...randomItem(choices) };
-      if (card.name === 'retreat') Object.assign(target, randomItem(homeSquares(game, 'light')));
+      const destinations = cardDefinition(card.name).destinations;
+      if (destinations) Object.assign(target, randomItem(destinations(game, 'light')));
       const message = cardMessage(game, 'light', card, target);
       applyCard(game, 'light', card, target);
       playFromHand(piles.light, index);
@@ -321,7 +326,7 @@ function rewardPurchase() {
     if (player.wallet >= price && Math.random() < UI_CONFIG.computerPurchaseChance) {
       player.wallet -= price;
       player.deck.push(card.name);
-      if (card.name === 'banker') player.bankerPurchases++;
+      recordPurchase(card, player);
     }
   }
   persist();
@@ -342,7 +347,7 @@ function renderPurchases() {
     container.append(cardButton(card, () => {
       player.wallet -= price;
       player.deck.push(card.name);
-      if (card.name === 'banker') player.bankerPurchases++;
+      recordPurchase(card, player);
       purchaseOffers = purchaseOffers.filter(item => item !== card);
       persist();
       renderPurchases();

@@ -1,3 +1,6 @@
+import { powerDefinition } from './card-effects/index.js';
+import { runModifierHooks, updateModifierOrder } from './modifiers.js';
+
 // The engine mutates the supplied game and returns it from every command.
 // Rows increase from dark's home edge towards light's; playable cells have odd parity.
 const SIDES = ['dark', 'light'];
@@ -23,7 +26,7 @@ export function createGame({ size = 8, mandatoryCapture = false, multiJump = tru
   const game = {
     size, mandatoryCapture, multiJump,
     players: { dark: { wallet: 0, powers: {} }, light: { wallet: 0, powers: {} } },
-    pieces: [], captured: [],
+    pieces: [], captured: [], powers: {}, modifierOrder: [],
     turn: 'dark', winner: null, continuation: null,
     captureReward: 1,
   };
@@ -43,7 +46,8 @@ export function createGame({ size = 8, mandatoryCapture = false, multiJump = tru
 }
 
 function movesFor(game, piece, capturesOnly = false) {
-  if (piece.powers.wall) return [];
+  const owner = [{ scope: 'piece', owner: piece.id }];
+  if (!runModifierHooks(game, 'canMove', { game, piece, allowed: true }, owner).allowed) return [];
   const moves = [];
   const directions = piece.king ? [-1, 1] : [piece.side === 'dark' ? 1 : -1];
   for (const dr of directions) {
@@ -55,21 +59,19 @@ function movesFor(game, piece, capturesOnly = false) {
       const target = pieceAt(game, row, col);
       const endRow = piece.row + 2 * dr;
       const endCol = piece.col + 2 * dc;
-      if (target && target.side !== piece.side && !target.powers.wall && free(game, endRow, endCol) &&
+      const targetAllowed = target && runModifierHooks(game, 'canCapture', { game, piece, target, allowed: true }, [{ scope: 'piece', owner: target.id }]).allowed;
+      if (target && target.side !== piece.side && targetAllowed && free(game, endRow, endCol) &&
           !game.continuation?.jumped.includes(target.id)) {
         moves.push({ row: endRow, col: endCol, kind: 'capture', captureId: target.id });
       }
     }
   }
-  if (!capturesOnly && piece.powers.nudge) {
-    // The intermediate cell has no effect on a nudge.
-    for (const [dr, dc] of [[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, -1], [1, 0], [1, 1]]) {
-      if (free(game, piece.row + 2 * dr, piece.col + 2 * dc)) {
-        moves.push({ row: piece.row + 2 * dr, col: piece.col + 2 * dc, kind: 'nudge' });
-      }
-    }
-  }
+  if (!capturesOnly) runModifierHooks(game, 'extraMoves', { game, piece, moves, free: (row, col) => free(game, row, col) }, owner);
   return moves;
+}
+
+export function moveBlockReason(game, piece) {
+  return runModifierHooks(game, 'canMove', { game, piece, allowed: true, reason: '' }, [{ scope: 'piece', owner: piece.id }]).reason;
 }
 
 export function getLegalMoves(game, pieceId) {
@@ -111,23 +113,23 @@ export function applyMove(game, pieceId, toRow, toCol, kind) {
   if (move.kind === 'capture') {
     const target = game.pieces.find(item => item.id === move.captureId);
     jumped.push(target.id);
-    if (target.powers.armor > 0) {
-      target.powers.armor--;
-      if (target.powers.armor === 0) delete target.powers.armor;
-    } else {
-      const bomb = target.powers.bomb || 0;
+    const owner = [{ scope: 'piece', owner: target.id }];
+    const event = runModifierHooks(game, 'beforeCapture', { game, piece, target, blocked: false }, owner);
+    if (!event.blocked) {
       const capturer = game.players[piece.side];
-      if (bomb) capturer.wallet = Math.max(0, capturer.wallet - 1);
-      else awardPoints(game, piece.side, game.captureReward);
+      const capture = runModifierHooks(game, 'afterCapture', { game, piece, target, attacker: capturer, reward: game.captureReward }, owner);
+      awardPoints(game, piece.side, capture.reward);
       game.pieces.splice(game.pieces.indexOf(target), 1);
       game.captured.push({ ...target, powers: {} });
     }
+    updateModifierOrder(game);
   }
   piece.row = move.row;
   piece.col = move.col;
   const promotedOnRow = !piece.king &&
     piece.row === (piece.side === 'dark' ? game.size - 1 : 0);
-  if (promotedOnRow || (move.kind === 'capture' && game.players[piece.side].powers.kingFormula)) {
+  const promotion = runModifierHooks(game, 'promotion', { game, piece, move, promote: promotedOnRow }, [{ scope: 'player', owner: piece.side }, { scope: 'piece', owner: piece.id }]);
+  if (promotion.promote) {
     piece.king = true;
   }
   game.continuation = null;
@@ -140,31 +142,14 @@ export function applyMove(game, pieceId, toRow, toCol, kind) {
   return game;
 }
 
-// Powers are explicit effects, not card definitions. Brainwash retains all powers.
 export function applyPower(game, pieceId, power, value = true) {
   if (game.continuation) throw new Error('Cannot apply powers during a continuation');
   const piece = game.pieces.find(item => item.id === pieceId);
   if (!piece) throw new Error('Unknown piece');
-  if (power === 'brainwash') {
-    assertSide(value);
-    piece.side = value;
-  } else if (power === 'wall') {
-    if (piece.side !== game.turn || value !== true) throw new Error('Wall requires an own piece');
-    piece.powers.wall = true;
-  } else if (power === 'nudge') {
-    if (typeof value !== 'boolean') throw new Error('Nudge must be boolean');
-    if (value) piece.powers.nudge = true;
-    else delete piece.powers.nudge;
-  } else if (power === 'armor' || power === 'bomb') {
-    if (power === 'bomb' && value === true) value = 1;
-    if (!Number.isSafeInteger(value) || value < 0) throw new Error('Power value must be a nonnegative integer');
-    if (power === 'bomb') {
-      if (value) piece.powers.bomb = 1;
-    } else if (value) piece.powers.armor = value;
-    else delete piece.powers.armor;
-  } else {
-    throw new Error('Unknown power');
-  }
+  const definition = powerDefinition('piece', power);
+  if (!definition) throw new Error('Unknown power');
+  definition.set(piece, value, game);
+  updateModifierOrder(game, { scope: 'piece', owner: piece.id, key: power });
   updateWinner(game);
   return game;
 }
@@ -172,8 +157,19 @@ export function applyPower(game, pieceId, power, value = true) {
 export function applyPlayerPower(game, side, power) {
   assertSide(side);
   if (game.continuation) throw new Error('Cannot apply powers during a continuation');
-  if (power !== 'banker' && power !== 'kingFormula') throw new Error('Unknown player power');
-  game.players[side].powers[power] = true;
+  const definition = powerDefinition('player', power);
+  if (!definition) throw new Error('Unknown player power');
+  definition.set(game.players[side], true, game);
+  updateModifierOrder(game, { scope: 'player', owner: side, key: power });
+  return game;
+}
+
+export function applyGamePower(game, power, value = true) {
+  if (game.continuation) throw new Error('Cannot apply powers during a continuation');
+  const definition = powerDefinition('game', power);
+  if (!definition) throw new Error('Unknown game power');
+  definition.set(game, value, game);
+  updateModifierOrder(game, { scope: 'game', owner: null, key: power });
   return game;
 }
 
@@ -182,7 +178,8 @@ export function awardPoints(game, side, amount) {
   assertSide(side);
   if (!Number.isSafeInteger(amount) || amount < 0) throw new Error('Amount must be a nonnegative integer');
   const player = game.players[side];
-  player.wallet += amount * (player.powers.banker ? 2 : 1);
+  const points = runModifierHooks(game, 'points', { game, side, amount }, [{ scope: 'player', owner: side }]);
+  player.wallet += points.amount;
   return game;
 }
 

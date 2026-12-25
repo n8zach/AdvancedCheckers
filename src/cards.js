@@ -1,3 +1,5 @@
+import { cardDefinition } from './card-effects/index.js';
+
 export const CARD_CONFIG = Object.freeze({
   handSize: 2,
   offerCount: 3,
@@ -41,7 +43,7 @@ export function parseCards(text) {
       if (!Number.isFinite(parsed) || parsed < 0) throw new Error(`Invalid ${column} for ${name}.`);
       return parsed;
     };
-    const price = name === 'banker' ? CARD_CONFIG.bankerInitialPrice : number('purchase prices');
+    const price = cardDefinition(name)?.basePrice?.(CARD_CONFIG) ?? number('purchase prices');
     return { name, level: row[index['game level']]?.toLowerCase(), effect: row[index.effects], interaction: row[index['target interaction rules']], price, cost: number('play costs'), quantity: number('intro deck quantities'), weight: number('appearance/drop-rates') };
   });
   if (new Set(cards.map(card => card.name)).size !== cards.length) throw new Error('Card CSV contains duplicate names.');
@@ -77,5 +79,9 @@ export function offers(cards, count = CARD_CONFIG.offerCount, random = Math.rand
 }
 
 export function purchasePrice(card, bankerPurchases) {
-  return card.name === 'banker' ? CARD_CONFIG.bankerInitialPrice * CARD_CONFIG.bankerPriceMultiplier ** bankerPurchases : card.price;
+  return cardDefinition(card.name)?.purchasePrice?.(bankerPurchases, CARD_CONFIG) ?? card.price;
+}
+
+export function recordPurchase(card, player) {
+  cardDefinition(card.name)?.onPurchase?.(player);
 }

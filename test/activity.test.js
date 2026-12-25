@@ -39,7 +39,7 @@ test('move activity distinguishes capture, armor, nudge and promotion', () => {
   assert.match(moveMessages(game, 'dark', move, before).join(' '), /using Nudge.*became a king/);
 });
 
-test('UI logs successful and rejected card actions without spending on rejection', async () => {
+for (const size of [6, 8]) test(`${size}x${size} board places dark below light and maps moves and card targets correctly`, async () => {
   class Element {
     constructor(id = '') {
       this.id = id;
@@ -47,7 +47,7 @@ test('UI logs successful and rejected card actions without spending on rejection
       this.attributes = {};
       this.listeners = {};
       this.style = {};
-      this.classList = { add() {} };
+      this.classList = { values: new Set(), add(name) { this.values.add(name); }, contains(name) { return this.values.has(name); } };
       this.scrollTop = 0;
       this.clientHeight = 40;
     }
@@ -66,7 +66,7 @@ test('UI logs successful and rejected card actions without spending on rejection
   elements['settings-form'].elements = { mandatoryCapture: {}, multiJump: {}, size: {} };
   const csv = await readFile(new URL('../data/cards.csv', import.meta.url), 'utf8');
   const saved = {
-    settings: { size: 8, mandatoryCapture: false, multiJump: true, computerMayOfferDraw: false },
+    settings: { size, mandatoryCapture: false, multiJump: true, computerMayOfferDraw: false },
     stats: { wins: 0, losses: 0, draws: 0 },
     players: {
       dark: { deck: ['nudge', 'nudge'], wallet: 10, bankerPurchases: 0 },
@@ -82,24 +82,35 @@ test('UI logs successful and rejected card actions without spending on rejection
   globalThis.setTimeout = callback => { timers.push(callback); };
   Math.random = () => 0;
   try {
-    await import('../src/app.js');
+    await import(`../src/app.js?board-size=${size}`);
     await new Promise(resolve => setImmediate(resolve));
     const clickCard = () => elements['human-hand'].children[0].click();
-    const clickSquare = (row, col) => elements.board.children[row * 8 + col].click();
+    const square = (row, col) => elements.board.children[(size - 1 - row) * size + size - 1 - col];
+    const clickSquare = (row, col) => square(row, col).click();
+    assert.equal(elements.board.children[0].attributes['aria-label'], `Row ${size}, column ${size}`);
+    assert.match(elements.board.children[1].attributes['aria-label'], /light man/);
+    assert.match(elements.board.children[size * size - 2].attributes['aria-label'], /dark man/);
     clickCard();
+    assert.ok(square(0, 1).classList.contains('destination'));
+    assert.ok(!square(size - 1, 0).classList.contains('destination'));
     clickSquare(0, 1);
     clickCard();
     clickSquare(0, 1);
     const state = JSON.parse(elements['debug-output'].textContent);
     assert.equal(state.game.players.dark.wallet, 9);
+    assert.equal(state.game.pieces.find(piece => piece.row === 0 && piece.col === 1).powers.nudge, true);
     assert.deepEqual(state.piles.dark.hand, ['nudge']);
     assert.deepEqual(state.piles.dark.discard, ['nudge']);
     const messages = () => elements['activity-log'].children.map(entry => entry.textContent);
     assert.ok(messages().some(message => message.includes('You applied Nudge')));
     assert.ok(messages().some(message => message.includes("Nudge can't be applied to pieces with Nudge")));
     clickCard();
-    clickSquare(2, 1);
-    clickSquare(3, 0);
+    const [fromRow, fromCol, toRow, toCol] = size === 8 ? [2, 1, 3, 0] : [1, 0, 2, 1];
+    clickSquare(fromRow, fromCol);
+    assert.ok(square(toRow, toCol).classList.contains('destination'));
+    clickSquare(toRow, toCol);
+    const afterMove = JSON.parse(elements['debug-output'].textContent);
+    assert.ok(afterMove.game.pieces.some(piece => piece.side === 'dark' && piece.row === toRow && piece.col === toCol));
     assert.ok(messages().some(message => message.startsWith('You moved')));
     assert.equal(timers.length, 1);
     timers.shift()();
