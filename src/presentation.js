@@ -78,7 +78,7 @@ export function presentationEvents(before, after, action = null) {
         Math.abs(previous.row - item.row) === 2 && Math.abs(previous.col - item.col) === 2;
     });
     const delta = capturer ? after.players[capturer.side].wallet - before.players[capturer.side].wallet : null;
-    events.push({ type: 'capture', row: piece.row, col: piece.col, side: piece.side, delta });
+    events.push({ type: 'capture', row: piece.row, col: piece.col, side: piece.side, walletSide: capturer?.side ?? null, delta });
   }
   for (const side of ['dark', 'light']) {
     if (JSON.stringify(before.players[side].powers) !== JSON.stringify(after.players[side].powers)) events.push({ type: 'power' });
@@ -107,7 +107,7 @@ export function showCaptureFeedback(layer, event, size, viewer, schedule = setTi
   marker.append(piece);
   if (event.delta !== null) {
     const amount = document.createElement('span');
-    amount.className = 'capture-amount';
+    amount.className = `capture-amount capture-amount-${event.walletSide}`;
     amount.textContent = event.delta > 0 ? `+${event.delta}` : String(event.delta);
     marker.append(amount);
   }

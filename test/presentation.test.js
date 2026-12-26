@@ -72,27 +72,30 @@ test('Retreat produces an origin-aware movement event for local and guest snapsh
 });
 
 test('capture feedback uses real wallet deltas for local and guest views', () => {
-  for (const [powers, banker, wallet, expected] of [
+  for (const side of ['dark', 'light']) for (const [powers, banker, wallet, expected] of [
     [{}, false, 0, 1], [{}, true, 0, 2], [{ bomb: 1 }, false, 3, -1],
     [{ bomb: 1 }, false, 0, 0], [{ armor: 1 }, false, 0, null]
   ]) {
     const game = createGame();
+    const opponent = side === 'dark' ? 'light' : 'dark';
+    const [fromRow, targetRow, toRow] = side === 'dark' ? [2, 3, 4] : [5, 4, 3];
+    game.turn = side;
     game.pieces = [
-      { id: 'm', side: 'dark', row: 2, col: 1, king: false, powers: {} },
-      { id: 'target', side: 'light', row: 3, col: 2, king: false, powers },
-      { id: 'other', side: 'light', row: 7, col: 0, king: false, powers: {} }
+      { id: 'm', side, row: fromRow, col: 1, king: false, powers: {} },
+      { id: 'target', side: opponent, row: targetRow, col: 2, king: false, powers },
+      { id: 'other', side: opponent, row: side === 'dark' ? 7 : 0, col: 7, king: false, powers: {} }
     ];
-    game.players.dark.wallet = wallet;
-    if (banker) applyPlayerPower(game, 'dark', 'banker');
+    game.players[side].wallet = wallet;
+    if (banker) applyPlayerPower(game, side, 'banker');
     const before = presentationSnapshot(game);
-    applyMove(game, 'm', 4, 3, 'capture');
+    applyMove(game, 'm', toRow, 3, 'capture');
     for (const action of [{ type: 'move', kind: 'capture' }, null]) {
       const events = presentationEvents(before, game, action);
       const capture = events.find(event => event.type === 'capture');
       if (expected === null) assert.equal(capture, undefined);
-      else assert.deepEqual(capture, { type: 'capture', row: 3, col: 2, side: 'light', delta: expected });
-      assert.equal(events.some(event => event.type === 'walletGain' && event.side === 'dark'), expected > 0);
-    }
+      else assert.deepEqual(capture, { type: 'capture', row: targetRow, col: 2, side: opponent, walletSide: side, delta: expected });
+      assert.equal(events.some(event => event.type === 'walletGain' && event.side === side), expected > 0);
+  }
   }
 });
 
@@ -108,7 +111,7 @@ test('successive jumps produce independent capture and wallet events', () => {
     const before = presentationSnapshot(game);
     applyMove(game, 'm', row, col, 'capture');
     const events = presentationEvents(before, game, null);
-    assert.deepEqual(events.find(event => event.type === 'capture'), { type: 'capture', row: capturedRow, col: capturedCol, side: 'light', delta: 1 });
+    assert.deepEqual(events.find(event => event.type === 'capture'), { type: 'capture', row: capturedRow, col: capturedCol, side: 'light', walletSide: 'dark', delta: 1 });
     assert.ok(events.some(event => event.type === 'walletGain' && event.side === 'dark'));
   }
 });
@@ -133,8 +136,8 @@ test('capture markers survive overlapping events and use viewer-relative coordin
     const layer = new Element();
     const timers = [];
     const schedule = callback => timers.push(callback);
-    showCaptureFeedback(layer, { row: 3, col: 2, side: 'light', delta: 1 }, 8, 'dark', schedule);
-    showCaptureFeedback(layer, { row: 3, col: 2, side: 'light', delta: -1 }, 8, 'light', schedule);
+    showCaptureFeedback(layer, { row: 3, col: 2, side: 'light', walletSide: 'dark', delta: 1 }, 8, 'dark', schedule);
+    showCaptureFeedback(layer, { row: 3, col: 2, side: 'dark', walletSide: 'light', delta: -1 }, 8, 'light', schedule);
     const [first, second] = layer.children;
     assert.equal(first.style.left, '68.75%');
     assert.equal(first.style.top, '56.25%');
@@ -142,6 +145,13 @@ test('capture markers survive overlapping events and use viewer-relative coordin
     assert.equal(second.style.top, '43.75%');
     assert.equal(first.children[1].textContent, '+1');
     assert.equal(second.children[1].textContent, '-1');
+    assert.equal(first.children[1].className, 'capture-amount capture-amount-dark');
+    assert.equal(second.children[1].className, 'capture-amount capture-amount-light');
+    showCaptureFeedback(layer, { row: 3, col: 2, side: 'dark', walletSide: 'light', delta: 0 }, 8, 'dark', schedule);
+    assert.equal(layer.children[2].children[1].textContent, '0');
+    assert.equal(layer.children[2].children[1].className, 'capture-amount capture-amount-light');
+    showCaptureFeedback(layer, { row: 3, col: 2, side: 'light', walletSide: null, delta: null }, 8, 'light', schedule);
+    assert.equal(layer.children[3].children.length, 1);
     timers[0]();
     assert.equal(first.removed, true);
     assert.equal(second.removed, undefined);

@@ -186,6 +186,7 @@ test('host and guest play a synchronized online game with hidden hands', async (
         for (const [view, viewer] of [[hostDoc, 'dark'], [guestDoc, 'light']]) {
           const marker = view.elements['capture-effects'].children.at(-1);
           assert.equal(marker.children[1].textContent, '+1');
+          assert.equal(marker.children[1].className, `capture-amount capture-amount-${game.turn}`);
           assert.equal(marker.style.left, `${((viewer === 'dark' ? 7 - target.col : target.col) + 0.5) * 12.5}%`);
           assert.equal(marker.style.top, `${((viewer === 'dark' ? 7 - target.row : target.row) + 0.5) * 12.5}%`);
           const info = view.elements[viewer === game.turn ? 'human-info' : 'computer-info'];
