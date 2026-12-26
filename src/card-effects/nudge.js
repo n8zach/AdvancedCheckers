@@ -12,6 +12,7 @@ export default {
   apply: ({ game, piece, operations }) => operations.applyPower(game, piece.id, 'nudge'),
   power: {
     scope: 'piece', key: 'nudge',
+    visual: { label: 'Nudge', icon: 'data/power-icons/nudge.svg' },
     set(piece, value) {
       if (typeof value !== 'boolean') throw new Error('Nudge must be boolean');
       if (value) piece.powers.nudge = true;

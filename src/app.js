@@ -6,21 +6,57 @@ import { moveDefinition } from './card-effects/index.js';
 import { cardUnavailableReason, targetRejection, cardMessage, moveSnapshot, moveMessages } from './activity.js';
 import { createConnection } from './online.js';
 import { computerStrategy } from './computer-strategy.js';
+import { loadPresentation, savePresentation, presentationSnapshot, presentationEvents, pieceVisualIndicators, createSound, showCaptureFeedback, createWalletDisplay } from './presentation.js';
+import { createDialog } from './dialog.js';
+import { cardArtwork } from './card-art.js';
 
 // Bump when the host/guest messages change so mismatched (e.g. cached) pages are detected.
 const PROTOCOL_VERSION = 2;
 const UI_CONFIG = Object.freeze({ computerDelayMs: 450, computerPurchaseChance: 0.5 });
 const $ = id => document.getElementById(id);
-let cards, progress, localProgress, game, piles, computerDifficulty, selectedPiece, selectedCard, retreatPiece, phase = 'loading', generation = 0, purchaseOffers = [];
+let cards, progress, localProgress, game, piles, computerDifficulty, selectedPiece, selectedCard, inspectedCard, retreatPiece, phase = 'loading', generation = 0, purchaseOffers = [];
 // mode: 'computer' (single player), 'host' (authoritative online player, dark) or 'guest' (mirrors host state, light).
 let mode = 'computer', me = 'dark', gameResult = null, net = null, outbox = [], onlineReady = false, connected = false;
 // Online rewards: the host holds { step, offers, shop } for both sides; guests mirror their own view in guestReward.
 let reward = null, guestReward = null;
+let presentation = loadPresentation(localStorage), pendingEvents = [];
+const walletDisplays = {};
+const sound = createSound(() => presentation.sound);
+const dialog = createDialog($('decision-dialog'));
 const randomItem = items => items[Math.floor(Math.random() * items.length)];
 const cardByName = name => cards.find(card => card.name === name);
 const foe = () => me === 'dark' ? 'light' : 'dark';
 const viewFor = viewer => ({ viewer, foe: mode === 'computer' ? 'Computer' : 'Opponent' });
 const say = build => ({ dark: build(viewFor('dark')), light: build(viewFor('light')) });
+
+function updatePresentation() {
+  document.documentElement.dataset.skin = presentation.skin;
+  document.documentElement.dataset.motion = presentation.motion ? 'on' : 'off';
+  $('sound-toggle').textContent = presentation.sound ? 'Sound on' : 'Sound off';
+  $('sound-toggle').setAttribute('aria-pressed', String(presentation.sound));
+  const form = $('settings-form');
+  form.elements.skin.value = presentation.skin;
+  form.elements.sound.checked = presentation.sound;
+  form.elements.motion.checked = presentation.motion;
+}
+
+function saveAppearance() {
+  savePresentation(localStorage, presentation);
+  updatePresentation();
+}
+
+function presentEvents(before, action) {
+  const events = presentationEvents(before, game, action);
+  pendingEvents.push(...events);
+  for (const event of events) {
+    if (event.type === 'walletGain') continue;
+    sound.play(event.type);
+    if (event.type === 'capture' && presentation.skin === 'pixel') {
+      showCaptureFeedback($('capture-effects'), event, game.size, me);
+      sound.play('coin');
+    }
+  }
+}
 
 function addActivity(message) {
   const log = $('activity-log');
@@ -64,6 +100,8 @@ function setAvatar(id, side) {
 
 function startGame() {
   generation++;
+  pendingEvents = [];
+  $('capture-effects').replaceChildren();
   reward = guestReward = null;
   game = createGame(progress.settings);
   computerDifficulty = progress.settings.computerDifficulty;
@@ -72,7 +110,7 @@ function startGame() {
   piles = startHands(progress);
   phase = 'playing';
   gameResult = null;
-  selectedPiece = selectedCard = retreatPiece = null;
+  selectedPiece = selectedCard = inspectedCard = retreatPiece = null;
   $('rewards').hidden = true;
   showNotice('');
   if (mode === 'host') {
@@ -84,6 +122,23 @@ function startGame() {
   broadcast();
 }
 
+function makeCardArt(card) {
+  const art = document.createElement('span');
+  art.className = 'card-art';
+  art.setAttribute('aria-hidden', 'true');
+  if (card.artwork) {
+    const image = document.createElement('img');
+    image.alt = '';
+    image.addEventListener('error', () => {
+      console.warn(`Could not load artwork for ${card.name}: ${card.artwork}`);
+      art.innerHTML = cardArtwork();
+    }, { once: true });
+    image.src = card.artwork;
+    art.append(image);
+  } else art.innerHTML = cardArtwork();
+  return art;
+}
+
 function cardButton(card, onClick, disabled = false, price = null) {
   const button = document.createElement('button');
   button.type = 'button';
@@ -93,7 +148,8 @@ function cardButton(card, onClick, disabled = false, price = null) {
   title.textContent = `${card.name} · ${price === null ? `${card.cost} to play` : `${price} to buy`}`;
   const description = document.createElement('small');
   description.textContent = card.effect;
-  button.append(title, description);
+  const art = makeCardArt(card);
+  button.append(art, title, description);
   button.addEventListener('click', onClick);
   return button;
 }
@@ -114,6 +170,8 @@ function render() {
   setAvatar('my-avatar', me);
   setAvatar('opponent-avatar', opponent);
   const board = $('board');
+  const focusedSquare = document.activeElement?.closest?.('#board .square');
+  const focusedPosition = focusedSquare?.dataset.position;
   board.replaceChildren();
   board.style.gridTemplateColumns = `repeat(${game.size}, 1fr)`;
   const moves = selectedPiece && !selectedCard ? getLegalMoves(game, selectedPiece) : [];
@@ -126,7 +184,13 @@ function render() {
     const square = document.createElement('button');
     square.type = 'button';
     square.className = `square ${(row + col) % 2 ? 'dark' : 'light'}`;
-    square.setAttribute('aria-label', `Row ${row + 1}, column ${col + 1}${piece ? `, ${piece.side} ${piece.king ? 'king' : 'man'}` : ''}`);
+    square.dataset.position = `${row},${col}`;
+    const powers = piece ? Object.entries(piece.powers).filter(([, value]) => value).map(([name, value]) => `${name}${typeof value === 'number' ? ` ${value}` : ''}`) : [];
+    const indicators = piece ? pieceVisualIndicators(piece) : [];
+    const powerNames = indicators.filter(indicator => indicator.key !== 'king').map(indicator => indicator.label);
+    square.setAttribute('aria-label', `Row ${row + 1}, column ${col + 1}${piece ? `, ${piece.side} ${piece.king ? 'king' : 'man'}${powerNames.length ? `, powers: ${powerNames.join(', ')}` : ''}` : ', empty'}`);
+    const effects = pendingEvents.filter(event => event.row === row && event.col === col);
+    for (const effect of effects) square.classList.add(`event-${effect.type}`);
     if (piece?.id === selectedPiece || piece?.id === retreatPiece) square.classList.add('selected');
     if (moves.some(move => move.row === row && move.col === col) ||
       (retreatPiece && cardDefinition(selectedCard.name).destinations(game, me).some(pos => pos.row === row && pos.col === col)) ||
@@ -134,25 +198,73 @@ function render() {
     if (piece) {
       const token = document.createElement('span');
       token.className = `piece ${piece.side}-piece`;
-      token.textContent = piece.king ? '♛' : '';
-      const powers = Object.entries(piece.powers).filter(([, value]) => value).map(([name, value]) => `${name}${typeof value === 'number' ? ` ${value}` : ''}`);
-      token.title = `${piece.side} ${piece.king ? 'king' : 'man'}${powers.length ? ` · ${powers.join(', ')}` : ''}`;
+      if (piece.king) {
+        const crown = document.createElement('span');
+        crown.className = 'classic-crown';
+        crown.textContent = '♛';
+        token.append(crown);
+      }
+      const movement = effects.find(event => event.fromRow !== undefined);
+      if (movement) {
+        token.classList.add('is-moving');
+        const direction = me === 'dark' ? -1 : 1;
+        token.style.setProperty('--from-x', `${(movement.fromCol - col) * 139 * direction}%`);
+        token.style.setProperty('--from-y', `${(movement.fromRow - row) * 139 * direction}%`);
+      }
+      token.title = `${piece.side} ${piece.king ? 'king' : 'man'}${powerNames.length ? ` · ${powerNames.join(', ')}` : ''}`;
+      square.title = token.title;
       if (powers.length) {
         const badge = document.createElement('span');
         badge.className = 'badge';
         badge.textContent = powers.map(power => power[0].toUpperCase()).join('');
         token.append(badge);
       }
+      if (indicators.length) {
+        const icons = document.createElement('span');
+        icons.className = 'power-icons';
+        icons.setAttribute('aria-hidden', 'true');
+        icons.style.setProperty('--icon-columns', Math.min(2, indicators.length));
+        for (const indicator of indicators) {
+          const icon = document.createElement('span');
+          icon.className = 'power-icon';
+          icon.title = indicator.label;
+          if (indicator.icon) {
+            const image = document.createElement('img');
+            image.alt = '';
+            image.addEventListener('error', () => {
+              console.warn(`Could not load power icon: ${indicator.icon}`);
+              icon.replaceChildren(document.createTextNode('?'));
+            }, { once: true });
+            image.src = indicator.icon;
+            icon.append(image);
+          } else icon.textContent = '?';
+          if (indicator.count !== null) {
+            const count = document.createElement('span');
+            count.className = 'power-count';
+            count.textContent = String(indicator.count);
+            icon.append(count);
+          }
+          icons.append(icon);
+        }
+        token.append(icons);
+      }
       square.append(token);
     }
     square.addEventListener('click', () => boardClick(row, col));
     board.append(square);
   }
+  if (focusedPosition) [...board.children].find(square => square.dataset.position === focusedPosition)?.focus({ preventScroll: true });
   for (const side of ['dark', 'light']) {
     const label = side === me ? 'human' : 'computer';
     const player = game.players[side];
     const powerList = Object.entries(player.powers).filter(([, value]) => value).map(([key]) => key).join(', ') || 'none';
-    $(label + '-info').textContent = `Wallet: ${phase === 'playing' ? player.wallet : progress.players[side].wallet} · Pieces: ${game.pieces.filter(piece => piece.side === side).length} · Powers: ${powerList}`;
+    if (!walletDisplays[label]) {
+      walletDisplays[label] = createWalletDisplay(document);
+      $(label + '-info').replaceChildren(walletDisplays[label].element);
+    }
+    const pulse = presentation.skin === 'pixel' && presentation.motion && pendingEvents.some(event => event.type === 'walletGain' && event.side === side);
+    walletDisplays[label].update(phase === 'playing' ? player.wallet : progress.players[side].wallet,
+      ` · Pieces: ${game.pieces.filter(piece => piece.side === side).length} · Powers: ${powerList}`, pulse);
     $(label + '-deck').textContent = `Draw pile: ${piles[side].draw.length} · Discard: ${piles[side].discard.length}`;
     const container = $(label + '-hand');
     container.replaceChildren();
@@ -170,11 +282,12 @@ function render() {
           button.setAttribute('aria-disabled', 'true');
           button.title = reason;
         }
-        if (selectedCard?.index === index) button.classList.add('selected-card');
+        if ((selectedCard || inspectedCard)?.index === index) button.classList.add('selected-card');
         container.append(button);
       }
     });
   }
+  pendingEvents = [];
   if (selectedCard && cardDefinition(selectedCard.name).targetKind === 'captured') {
     const container = $('human-hand');
     for (const target of validTargets) {
@@ -185,24 +298,51 @@ function render() {
       container.append(button);
     }
   }
+  const detail = $('selected-card-detail');
+  detail.replaceChildren();
+  const displayedCard = selectedCard || inspectedCard;
+  detail.hidden = !displayedCard;
+  if (displayedCard) {
+    const art = makeCardArt(displayedCard);
+    const heading = document.createElement('h3');
+    heading.textContent = `Selected: ${displayedCard.name}`;
+    const description = document.createElement('p');
+    description.textContent = displayedCard.effect;
+    detail.append(art, heading, description);
+    if (selectedCard && cardDefinition(selectedCard.name).targetKind === 'player') {
+      const play = document.createElement('button');
+      play.type = 'button';
+      play.className = 'button';
+      play.textContent = `Play ${selectedCard.name}`;
+      play.addEventListener('click', () => playHumanCard(targets(game, me, selectedCard.name)[0]));
+      detail.append(play);
+    }
+  }
   $('debug-output').textContent = JSON.stringify({ game, piles, progress }, null, 2);
 }
 
 function selectCard(index) {
   const card = cardByName(piles[me].hand[index]);
   const reason = cardUnavailableReason(game, me, card, phase);
-  if (reason) return addActivity(reason);
-  if (selectedCard?.index === index) {
-    selectedCard = retreatPiece = null;
+  if ((selectedCard || inspectedCard)?.index === index) {
+    selectedCard = inspectedCard = retreatPiece = null;
     $('instruction').textContent = 'Play a card or select a piece to move.';
     render();
     return;
   }
+  if (reason) {
+    selectedPiece = selectedCard = retreatPiece = null;
+    inspectedCard = { ...card, index };
+    addActivity(reason);
+    render();
+    return;
+  }
+  inspectedCard = null;
   selectedPiece = retreatPiece = null;
+  sound.play('select');
   selectedCard = { ...card, index };
   const available = targets(game, me, card.name);
-  if (available[0]?.kind === 'player') return playHumanCard(available[0]);
-  $('instruction').textContent = cardDefinition(card.name).selectionPrompt || `Choose a highlighted piece for ${card.name}.`;
+  $('instruction').textContent = available[0]?.kind === 'player' ? `Confirm ${card.name} in the card details.` : cardDefinition(card.name).selectionPrompt || `Choose a highlighted piece for ${card.name}.`;
   render();
 }
 
@@ -210,6 +350,7 @@ function selectCard(index) {
 function perform(side, action) {
   if (phase !== 'playing') throw new Error('The game is over.');
   if (game.turn !== side) throw new Error('It is not your turn.');
+  const before = presentationSnapshot(game);
   if (action.type === 'card') {
     const card = cardByName(piles[side].hand[action.index]);
     if (!card || !action.target) throw new Error('Card is not in hand.');
@@ -234,19 +375,20 @@ function perform(side, action) {
   } else throw new Error('Unknown action.');
   syncWallets();
   if (game.winner) finish(game.winner);
+  presentEvents(before, action);
 }
 
 // Runs the local player's action: directly when hosting/playing the computer, via the host when a guest.
 function dispatch(action, instruction) {
   if (mode === 'guest') {
-    selectedCard = retreatPiece = null;
+    selectedCard = inspectedCard = retreatPiece = null;
     net.send({ type: 'action', action });
     return render();
   }
   try {
     perform(me, action);
   } catch (error) { return showNotice(error.message); }
-  selectedCard = retreatPiece = null;
+  selectedCard = inspectedCard = retreatPiece = null;
   selectedPiece = action.type === 'move' && game.continuation && game.turn === me ? game.continuation.pieceId : null;
   if (phase === 'playing') $('instruction').textContent = instruction(selectedPiece);
   render();
@@ -260,7 +402,7 @@ function playHumanCard(target) {
   dispatch({ type: 'card', index: selectedCard.index, target }, () => 'Play another card or select a piece to move.');
 }
 
-function boardClick(row, col) {
+async function boardClick(row, col) {
   if (phase !== 'playing') return addActivity('The game is over. Start a new game to play.');
   if (game.turn !== me) return addActivity("Wait for your turn to move or play a card.");
   const piece = game.pieces.find(item => item.row === row && item.col === col);
@@ -288,7 +430,15 @@ function boardClick(row, col) {
   if (selectedPiece && getLegalMoves(game, selectedPiece).some(move => move.row === row && move.col === col)) {
     const options = getLegalMoves(game, selectedPiece).filter(move => move.row === row && move.col === col);
     const alternate = options.find(option => option.kind !== 'capture') || options[1];
-    const kind = options.length > 1 ? (confirm(moveDefinition(alternate.kind)?.choicePrompt || 'Use the capture move?') ? 'capture' : alternate.kind) : options[0].kind;
+    let kind = options[0].kind;
+    if (options.length > 1) {
+      const currentGeneration = generation;
+      const pieceId = selectedPiece;
+      const prompt = moveDefinition(alternate.kind)?.choicePrompt?.replace('Choose Cancel', 'Choose Use other move') || 'Use the capture move?';
+      const capture = await dialog.confirm({ heading: 'Choose your move', text: prompt, accept: 'Capture', cancel: 'Use other move' });
+      if (currentGeneration !== generation || phase !== 'playing' || game.turn !== me || selectedPiece !== pieceId) return;
+      kind = capture ? 'capture' : alternate.kind;
+    }
     dispatch({ type: 'move', pieceId: selectedPiece, row, col, kind }, afterMoveText);
   } else if (piece && piece.side === me && getLegalMoves(game, piece.id).length) {
     selectedPiece = piece.id;
@@ -318,7 +468,7 @@ function scheduleComputer() {
   setTimeout(() => {
     if (current !== generation) return;
     try { computerTurn(); } catch (error) { showNotice(`Computer turn failed: ${error.message}`); }
-  }, UI_CONFIG.computerDelayMs);
+  }, presentation.skin === 'pixel' && presentation.motion && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 1200 : UI_CONFIG.computerDelayMs);
 }
 
 function finish(result) {
@@ -327,7 +477,9 @@ function finish(result) {
   syncWallets();
   phase = 'rewards';
   gameResult = result;
-  selectedPiece = selectedCard = retreatPiece = null;
+  if (result === 'draw') sound.play('draw');
+  else if (!game.winner) sound.play('win');
+  selectedPiece = selectedCard = inspectedCard = retreatPiece = null;
   if (mode !== 'computer') {
     announceOnlineResult();
     if (mode === 'host') beginOnlineRewards(result);
@@ -382,6 +534,7 @@ function rewardAction(side, action) {
   if (action.type === 'pick') {
     if (reward.step[side] !== 'pick' || !reward.offers[side].includes(action.name)) throw new Error('That card is not available to pick.');
     player.deck.push(action.name);
+    sound.play('purchase');
     reward.step[side] = 'shop';
   } else if (action.type === 'buy') {
     const card = cardByName(action.name);
@@ -391,6 +544,7 @@ function rewardAction(side, action) {
     player.wallet -= price;
     player.deck.push(card.name);
     recordPurchase(card, player);
+    sound.play('purchase');
     reward.shop[side] = reward.shop[side].filter(name => name !== card.name);
   } else if (action.type === 'ready') {
     if (reward.step[side] !== 'shop') throw new Error('Pick your free card first.');
@@ -457,6 +611,7 @@ function rewardChoice(options) {
   container.className = 'cards';
   for (const card of options) container.append(cardButton(card, () => {
     progress.players.dark.deck.push(card.name);
+    sound.play('purchase');
     persist();
     rewardPurchase();
   }));
@@ -472,6 +627,7 @@ function rewardPurchase() {
       player.wallet -= price;
       player.deck.push(card.name);
       recordPurchase(card, player);
+      sound.play('purchase');
     }
   }
   persist();
@@ -531,7 +687,10 @@ function receiveState({ state, log }) {
     showNotice('The host is running a different version of the game. Refresh this page (clear cached data if needed) and join again.');
     return leaveOnline();
   }
+  const before = game && presentationSnapshot(game);
+  if (phase === 'playing' && state.phase !== 'playing' && state.result === 'draw') sound.play('draw');
   game = state.game;
+  if (before && phase === 'playing') presentEvents(before, null);
   piles = state.piles;
   phase = state.phase;
   gameResult = state.result;
@@ -539,7 +698,7 @@ function receiveState({ state, log }) {
   for (const side of ['dark', 'light']) progress.players[side].wallet = state.wallets[side];
   guestReward = state.reward;
   if (guestReward) progress.players[me].bankerPurchases = guestReward.banker;
-  selectedCard = retreatPiece = null;
+  selectedCard = inspectedCard = retreatPiece = null;
   selectedPiece = phase === 'playing' && game.turn === me && game.continuation ? game.continuation.pieceId : null;
   if (phase === 'playing') {
     $('instruction').textContent = game.turn !== me ? 'Waiting for your opponent.' : afterMoveText(!!game.continuation);
@@ -551,12 +710,16 @@ function receiveState({ state, log }) {
   render();
 }
 
-function handleMessage(message) {
+async function handleMessage(message) {
   if (!message || typeof message !== 'object') return;
   if (mode === 'guest') {
     if (message.type === 'state') receiveState(message);
     else if (message.type === 'error') showNotice(message.message);
-    else if (message.type === 'draw-offer') net.send({ type: 'draw-response', accept: confirm('Your opponent offers a draw. Accept?') });
+    else if (message.type === 'draw-offer') {
+      const connection = net;
+      const accept = await dialog.confirm({ heading: 'Draw offer', text: 'Your opponent offers a draw. Accept?', accept: 'Accept draw', cancel: 'Decline' });
+      if (net === connection && mode === 'guest' && phase === 'playing') net.send({ type: 'draw-response', accept });
+    }
     else if (message.type === 'draw-declined') showNotice('Your opponent declined the draw.');
     return;
   }
@@ -571,13 +734,16 @@ function handleMessage(message) {
     try {
       perform('light', message.action);
     } catch (error) { net.send({ type: 'error', message: error.message }); }
-    selectedCard = retreatPiece = selectedPiece = null;
+    selectedCard = inspectedCard = retreatPiece = selectedPiece = null;
     if (phase === 'playing') $('instruction').textContent = afterMoveText(false);
     render();
     broadcast();
   } else if (message.type === 'draw-offer') {
     if (phase !== 'playing') return;
-    if (confirm('Your opponent offers a draw. Accept?')) { finish('draw'); broadcast(); } else net.send({ type: 'draw-declined' });
+    const connection = net;
+    const accept = await dialog.confirm({ heading: 'Draw offer', text: 'Your opponent offers a draw. Accept?', accept: 'Accept draw', cancel: 'Decline' });
+    if (net !== connection || mode !== 'host' || phase !== 'playing') return;
+    if (accept) { finish('draw'); broadcast(); } else net.send({ type: 'draw-declined' });
   } else if (message.type === 'draw-response') {
     if (message.accept && phase === 'playing') { finish('draw'); broadcast(); } else if (!message.accept) showNotice('Your opponent declined the draw.');
   }
@@ -610,7 +776,7 @@ function connectionHandlers() {
       if (phase === 'playing') {
         generation++;
         phase = 'rewards';
-        selectedPiece = selectedCard = retreatPiece = null;
+        selectedPiece = selectedCard = inspectedCard = retreatPiece = null;
         $('instruction').textContent = 'Your opponent disconnected.';
         addActivity('Your opponent disconnected.');
         render();
@@ -680,8 +846,10 @@ function wireOnline() {
   $('online-toggle').addEventListener('click', () => { $('online').hidden = !$('online').hidden; });
   $('online-host').addEventListener('click', hostGame);
   $('online-join').addEventListener('click', joinGame);
-  $('online-leave').addEventListener('click', () => {
-    if (phase === 'playing' && !confirm('Leave this online game?')) return;
+  $('online-leave').addEventListener('click', async () => {
+    const connection = net;
+    if (phase === 'playing' && !await dialog.confirm({ heading: 'Leave online game?', text: 'Your opponent will be disconnected.', accept: 'Leave game', cancel: 'Stay' })) return;
+    if (net !== connection) return;
     leaveOnline();
   });
 }
@@ -693,6 +861,19 @@ async function initialize() {
     cards = parseCards(await response.text());
     progress = localProgress = loadProgress(localStorage, cards);
     const form = $('settings-form');
+    updatePresentation();
+    for (const event of ['pointerdown', 'keydown']) document.addEventListener(event, sound.unlock, { passive: true });
+    $('sound-toggle').addEventListener('click', () => {
+      presentation.sound = !presentation.sound;
+      saveAppearance();
+      if (presentation.sound) { sound.unlock(); sound.play('select'); }
+    });
+    for (const name of ['skin', 'sound', 'motion']) form.elements[name].addEventListener('change', () => {
+      presentation[name] = name === 'skin' ? form.elements[name].value : form.elements[name].checked;
+      saveAppearance();
+      if (name === 'sound' && presentation.sound) sound.unlock();
+      render();
+    });
     for (const name of ['mandatoryCapture', 'multiJump']) form.elements[name].checked = progress.settings[name];
     form.elements.size.value = progress.settings.size;
     form.elements.computerDifficulty.value = progress.settings.computerDifficulty;
@@ -719,9 +900,11 @@ async function initialize() {
       if (phase !== 'playing' || game.turn !== me || !game.continuation) return;
       dispatch({ type: 'endJump' }, () => 'Select a piece to see its legal moves.');
     });
-    $('new-game').addEventListener('click', () => {
+    $('new-game').addEventListener('click', async () => {
       if (mode !== 'computer') return;
-      if (phase === 'playing' && !confirm('Abandon this game? This counts as a loss and resets both decks and wallets.')) return;
+      const currentGeneration = generation;
+      if (phase === 'playing' && !await dialog.confirm({ heading: 'Abandon this game?', text: 'This counts as a loss and resets both decks and wallets.', accept: 'Abandon game', cancel: 'Keep playing' })) return;
+      if (mode !== 'computer' || currentGeneration !== generation) return;
       if (phase === 'playing') { finishGame(progress, cards, 'light'); persist(); addActivity('You abandoned the game.'); }
       startGame();
     });

@@ -44,7 +44,10 @@ export function parseCards(text) {
       return parsed;
     };
     const price = cardDefinition(name)?.basePrice?.(CARD_CONFIG) ?? number('purchase prices');
-    return { name, level: row[index['game level']]?.toLowerCase(), effect: row[index.effects], interaction: row[index['target interaction rules']], price, cost: number('play costs'), quantity: number('intro deck quantities'), weight: number('appearance/drop-rates') };
+    const artworkIndex = header.indexOf('artwork');
+    const artwork = artworkIndex < 0 ? '' : (row[artworkIndex] || '').trim();
+    if (artwork && !/^data\/card-art\/[a-z0-9][a-z0-9_-]*\.(?:png|webp|jpe?g|svg)$/i.test(artwork)) throw new Error(`Invalid artwork path for ${name}.`);
+    return { name, level: row[index['game level']]?.toLowerCase(), effect: row[index.effects], interaction: row[index['target interaction rules']], price, cost: number('play costs'), quantity: number('intro deck quantities'), weight: number('appearance/drop-rates'), artwork };
   });
   if (new Set(cards.map(card => card.name)).size !== cards.length) throw new Error('Card CSV contains duplicate names.');
   if (cards.reduce((sum, card) => sum + card.weight, 0) !== 100) throw new Error('Card offer weights must sum to 100.');

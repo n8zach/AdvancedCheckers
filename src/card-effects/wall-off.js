@@ -7,6 +7,7 @@ export default {
   apply: ({ game, piece, operations }) => operations.applyPower(game, piece.id, 'wall'),
   power: {
     scope: 'piece', key: 'wall',
+    visual: { label: 'Wall Off', icon: 'data/power-icons/wall.svg' },
     set(piece, value, game) {
       if (piece.side !== game.turn || value !== true) throw new Error('Wall requires an own piece');
       piece.powers.wall = true;

@@ -8,7 +8,8 @@ class Element {
     this.children = [];
     this.attributes = {};
     this.listeners = {};
-    this.style = {};
+    this.style = { setProperty() {} };
+    this.dataset = {};
     this.classList = { values: new Set(), add(name) { this.values.add(name); }, contains(name) { return this.values.has(name); } };
     this.scrollTop = 0;
     this.clientHeight = 40;
@@ -18,19 +19,24 @@ class Element {
   replaceChildren(...children) { this.children = children; }
   setAttribute(name, value) { this.attributes[name] = value; }
   addEventListener(name, callback) { this.listeners[name] = callback; }
+  querySelector(selector) { this.queries ||= {}; return this.queries[selector] ||= new Element(); }
+  showModal() { queueMicrotask(() => this.querySelector('[data-dialog-actions]').children[1].click()); }
+  close() { this.listeners.close?.(); }
+  focus() {}
   click() { if (!this.disabled) this.listeners.click?.(); }
 }
 
-const ids = ['activity-log', 'notice', 'rewards', 'record', 'turn-label', 'turn-indicator', 'end-jump', 'draw', 'new-game', 'board',
+const ids = ['activity-log', 'notice', 'rewards', 'record', 'turn-label', 'turn-indicator', 'end-jump', 'draw', 'new-game', 'board', 'capture-effects',
   'human-info', 'computer-info', 'human-deck', 'computer-deck', 'human-hand', 'computer-hand', 'debug-output', 'instruction',
   'settings-form', 'settings-toggle', 'debug-toggle', 'settings', 'debug', 'online', 'online-toggle', 'online-host', 'online-join',
-  'online-code', 'online-leave', 'online-status', 'opponent-name', 'my-side', 'my-avatar', 'opponent-avatar', 'opponent-hand-title'];
+  'online-code', 'online-leave', 'online-status', 'opponent-name', 'my-side', 'my-avatar', 'opponent-avatar', 'opponent-hand-title',
+  'decision-dialog', 'sound-toggle', 'selected-card-detail'];
 
 function makeDocument() {
   const elements = Object.fromEntries(ids.map(id => [id, new Element(id)]));
-  elements['settings-form'].elements = { mandatoryCapture: {}, multiJump: {}, size: {}, computerDifficulty: {} };
+  elements['settings-form'].elements = Object.fromEntries(['mandatoryCapture', 'multiJump', 'size', 'computerDifficulty', 'skin', 'sound', 'motion'].map(name => [name, new Element()]));
   elements['online-code'].value = '';
-  return { elements, getElementById: id => elements[id], createElement: () => new Element() };
+  return { elements, documentElement: { dataset: {} }, addEventListener() {}, getElementById: id => elements[id], createElement: () => new Element() };
 }
 
 test('computer strategy executes through the shared action flow', async () => {
@@ -99,7 +105,10 @@ test('host and guest play a synchronized online game with hidden hands', async (
   const originals = { document: globalThis.document, fetch: globalThis.fetch, localStorage: globalThis.localStorage, setTimeout: globalThis.setTimeout, Peer: globalThis.Peer, confirm: globalThis.confirm };
   globalThis.fetch = async () => ({ ok: true, text: async () => csv });
   let saved;
-  globalThis.localStorage = { getItem: () => null, setItem(_key, value) { saved = JSON.parse(value); } };
+  globalThis.localStorage = {
+    getItem: key => key === 'advanced-checkers-presentation-v1' ? JSON.stringify({ skin: 'pixel', sound: false, motion: true }) : null,
+    setItem(_key, value) { saved = JSON.parse(value); }
+  };
   globalThis.setTimeout = () => 0;
   globalThis.Peer = FakePeer;
   globalThis.confirm = () => true;
@@ -127,7 +136,7 @@ test('host and guest play a synchronized online game with hidden hands', async (
     assert.equal(text(hostDoc), 'Your turn');
     assert.equal(text(guestDoc), 'Opponent’s turn');
     assert.equal(guestDoc.elements['my-side'].textContent, 'Light');
-    assert.ok(guestDoc.elements['human-hand'].children.every(child => child.children.length === 2));
+    assert.ok(guestDoc.elements['human-hand'].children.every(child => child.children.length === 3));
     assert.ok(guestDoc.elements['computer-hand'].children.every(child => child.textContent === 'Hidden card'));
 
     within(hostDoc, () => {
@@ -158,6 +167,7 @@ test('host and guest play a synchronized online game with hidden hands', async (
 
     // Play random legal moves until someone wins, then both players must see the free-pick step.
     const { getLegalMoves } = await import('../src/engine.js');
+    let captureChecked = false;
     for (let turns = 0; turns < 3000 && hostDoc.elements.rewards.hidden; turns++) {
       const { game } = JSON.parse(hostDoc.elements['debug-output'].textContent);
       const doc = game.turn === 'dark' ? hostDoc : guestDoc;
@@ -169,7 +179,22 @@ test('host and guest play a synchronized online game with hidden hands', async (
       square(doc, item.row, item.col).click();
       square(doc, move.row, move.col).click();
       await settle();
+      const after = JSON.parse(hostDoc.elements['debug-output'].textContent).game;
+      if (!captureChecked && after.captured.length > game.captured.length) {
+        const target = game.pieces.find(piece => piece.id === move.captureId);
+        assert.ok(target);
+        for (const [view, viewer] of [[hostDoc, 'dark'], [guestDoc, 'light']]) {
+          const marker = view.elements['capture-effects'].children.at(-1);
+          assert.equal(marker.children[1].textContent, '+1');
+          assert.equal(marker.style.left, `${((viewer === 'dark' ? 7 - target.col : target.col) + 0.5) * 12.5}%`);
+          assert.equal(marker.style.top, `${((viewer === 'dark' ? 7 - target.row : target.row) + 0.5) * 12.5}%`);
+          const info = view.elements[viewer === game.turn ? 'human-info' : 'computer-info'];
+          assert.match(info.children[0].children[1].className, /wallet-increase/);
+        }
+        captureChecked = true;
+      }
     }
+    assert.ok(captureChecked, 'an online capture was presented to both players');
     globalThis.document = hostDoc;
     for (const doc of [hostDoc, guestDoc]) {
       assert.equal(doc.elements.rewards.hidden, false);
@@ -215,6 +240,7 @@ test('host and guest play a synchronized online game with hidden hands', async (
     }
     assert.equal(text(hostDoc), 'Your turn');
     within(hostDoc, () => hostDoc.elements['online-leave'].click());
+    await settle();
     assert.equal(JSON.parse(hostDoc.elements['debug-output'].textContent).progress.settings.computerDifficulty, 'expert');
   } finally {
     Object.assign(globalThis, originals);

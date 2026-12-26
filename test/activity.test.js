@@ -18,6 +18,59 @@ test('card rejection messages explain target restrictions and affordability', ()
   assert.match(cardUnavailableReason(game, 'dark', { name: 'nudge', cost: 1 }, 'playing'), /pieces with Nudge/);
 });
 
+for (const deck of [['add armor', 'add armor'], ['insta-king', 'add armor']]) {
+  test(`piece rendering shows ${deck.join(' and ')} together`, async () => {
+    class Element {
+      constructor() {
+        this.children = []; this.attributes = {}; this.listeners = {}; this.dataset = {};
+        this.style = { setProperty() {} };
+        this.classList = { values: new Set(), add(name) { this.values.add(name); } };
+        this.scrollTop = 0; this.clientHeight = 40;
+      }
+      get scrollHeight() { return this.children.length * 20; }
+      append(...children) { this.children.push(...children); }
+      replaceChildren(...children) { this.children = children; }
+      setAttribute(name, value) { this.attributes[name] = value; }
+      addEventListener(name, callback) { this.listeners[name] = callback; }
+      querySelector() { return new Element(); }
+      click() { if (!this.disabled) this.listeners.click?.(); }
+    }
+    const ids = ['activity-log', 'notice', 'rewards', 'record', 'turn-label', 'turn-indicator', 'end-jump',
+      'draw', 'new-game', 'board', 'capture-effects', 'human-info', 'computer-info', 'human-deck', 'computer-deck',
+      'human-hand', 'computer-hand', 'debug-output', 'instruction', 'settings-form', 'settings-toggle',
+      'debug-toggle', 'settings', 'debug', 'decision-dialog', 'sound-toggle', 'selected-card-detail'];
+    const elements = Object.fromEntries(ids.map(id => [id, new Element()]));
+    elements['settings-form'].elements = Object.fromEntries(['mandatoryCapture', 'multiJump', 'size', 'computerDifficulty', 'skin', 'sound', 'motion'].map(name => [name, new Element()]));
+    const csv = await readFile(new URL('../data/cards.csv', import.meta.url), 'utf8');
+    const saved = {
+      settings: { size: 8, mandatoryCapture: false, multiJump: true, computerMayOfferDraw: false, computerDifficulty: 'randumb' },
+      stats: { wins: 0, losses: 0, draws: 0 },
+      players: { dark: { deck, wallet: 10, bankerPurchases: 0 }, light: { deck: ['nudge'], wallet: 0, bankerPurchases: 0 } }
+    };
+    const originals = { document: globalThis.document, fetch: globalThis.fetch, localStorage: globalThis.localStorage };
+    globalThis.document = { documentElement: { dataset: {} }, addEventListener() {}, getElementById: id => elements[id], createElement: () => new Element() };
+    globalThis.fetch = async () => ({ ok: true, text: async () => csv });
+    globalThis.localStorage = { getItem: key => key === 'advanced-checkers-v1' ? JSON.stringify(saved) : null, setItem() {} };
+    try {
+      await import(`../src/app.js?indicators=${deck.join('-')}`);
+      await new Promise(resolve => setImmediate(resolve));
+      const square = () => elements.board.children[7 * 8 + 6];
+      for (let i = 0; i < 2; i++) { elements['human-hand'].children[0].click(); square().click(); }
+      const token = square().children[0];
+      assert.deepEqual([...token.classList.values].filter(name => name.startsWith('power-')), []);
+      const icons = token.children.find(child => child.className === 'power-icons');
+      const armor = icons.children.find(child => child.title.startsWith('Armor'));
+      assert.equal(armor.children[1].textContent, deck[0] === 'insta-king' ? '1' : '2');
+      assert.match(square().attributes['aria-label'], deck[0] === 'insta-king' ? /dark king.*Armor 1/ : /dark man.*Armor 2/);
+      if (deck[0] === 'insta-king') {
+        assert.equal(icons.children[0].title, 'King');
+        assert.equal(icons.children[0].children[0].src, 'data/power-icons/king.svg');
+        assert.equal(token.children[0].className, 'classic-crown');
+      }
+    } finally { Object.assign(globalThis, originals); }
+  });
+}
+
 test('move activity distinguishes capture, armor, nudge and promotion', () => {
   for (const [side, armor] of [['dark', false], ['light', false], ['dark', true]]) {
     const game = createGame();
@@ -46,7 +99,8 @@ for (const size of [6, 8]) test(`${size}x${size} board places dark below light a
       this.children = [];
       this.attributes = {};
       this.listeners = {};
-      this.style = {};
+      this.style = { setProperty() {} };
+      this.dataset = {};
       this.classList = { values: new Set(), add(name) { this.values.add(name); }, contains(name) { return this.values.has(name); } };
       this.scrollTop = 0;
       this.clientHeight = 40;
@@ -56,14 +110,15 @@ for (const size of [6, 8]) test(`${size}x${size} board places dark below light a
     replaceChildren(...children) { this.children = children; }
     setAttribute(name, value) { this.attributes[name] = value; }
     addEventListener(name, callback) { this.listeners[name] = callback; }
+    querySelector() { return new Element(); }
     click() { if (!this.disabled) this.listeners.click?.(); }
   }
   const ids = ['activity-log', 'notice', 'rewards', 'record', 'turn-label', 'turn-indicator', 'end-jump',
-    'draw', 'new-game', 'board', 'human-info', 'computer-info', 'human-deck', 'computer-deck',
+    'draw', 'new-game', 'board', 'capture-effects', 'human-info', 'computer-info', 'human-deck', 'computer-deck',
     'human-hand', 'computer-hand', 'debug-output', 'instruction', 'settings-form', 'settings-toggle',
-    'debug-toggle', 'settings', 'debug'];
+    'debug-toggle', 'settings', 'debug', 'decision-dialog', 'sound-toggle', 'selected-card-detail'];
   const elements = Object.fromEntries(ids.map(id => [id, new Element(id)]));
-  elements['settings-form'].elements = { mandatoryCapture: {}, multiJump: {}, size: {}, computerDifficulty: {} };
+  elements['settings-form'].elements = Object.fromEntries(['mandatoryCapture', 'multiJump', 'size', 'computerDifficulty', 'skin', 'sound', 'motion'].map(name => [name, new Element()]));
   const csv = await readFile(new URL('../data/cards.csv', import.meta.url), 'utf8');
   const saved = {
     settings: { size, mandatoryCapture: false, multiJump: true, computerMayOfferDraw: false, computerDifficulty: size === 6 ? 'randumb' : 'normal' },
@@ -76,7 +131,7 @@ for (const size of [6, 8]) test(`${size}x${size} board places dark below light a
   const originals = { document: globalThis.document, fetch: globalThis.fetch, localStorage: globalThis.localStorage, setTimeout: globalThis.setTimeout };
   const originalRandom = Math.random;
   const timers = [];
-  globalThis.document = { getElementById: id => elements[id], createElement: () => new Element() };
+  globalThis.document = { documentElement: { dataset: {} }, addEventListener() {}, getElementById: id => elements[id], createElement: () => new Element() };
   globalThis.fetch = async () => ({ ok: true, text: async () => csv });
   globalThis.localStorage = { getItem: () => JSON.stringify(saved), setItem() {} };
   globalThis.setTimeout = callback => { timers.push(callback); };
@@ -89,10 +144,24 @@ for (const size of [6, 8]) test(`${size}x${size} board places dark below light a
     const clickCard = () => elements['human-hand'].children[0].click();
     const square = (row, col) => elements.board.children[(size - 1 - row) * size + size - 1 - col];
     const clickSquare = (row, col) => square(row, col).click();
-    assert.equal(elements.board.children[0].attributes['aria-label'], `Row ${size}, column ${size}`);
+    assert.equal(elements.board.children[0].attributes['aria-label'], `Row ${size}, column ${size}, empty`);
     assert.match(elements.board.children[1].attributes['aria-label'], /light man/);
     assert.match(elements.board.children[size * size - 2].attributes['aria-label'], /dark man/);
     clickCard();
+    assert.equal(elements['selected-card-detail'].hidden, false);
+    assert.equal(elements['selected-card-detail'].children[0].children[0].src, 'data/card-art/nudge.svg');
+    assert.match(elements['selected-card-detail'].children[2].textContent, /two spaces/);
+    const art = elements['selected-card-detail'].children[0];
+    const warn = console.warn;
+    let warning;
+    try {
+      console.warn = message => { warning = message; };
+      art.children[0].listeners.error();
+      assert.match(warning, /Could not load artwork for nudge/);
+      assert.match(art.innerHTML, /Unknown card artwork/);
+    } finally {
+      console.warn = warn;
+    }
     assert.ok(square(0, 1).classList.contains('destination'));
     assert.ok(!square(size - 1, 0).classList.contains('destination'));
     clickSquare(0, 1);
@@ -101,6 +170,12 @@ for (const size of [6, 8]) test(`${size}x${size} board places dark below light a
     const state = JSON.parse(elements['debug-output'].textContent);
     assert.equal(state.game.players.dark.wallet, 9);
     assert.equal(state.game.pieces.find(piece => piece.row === 0 && piece.col === 1).powers.nudge, true);
+    const powered = square(0, 1);
+    assert.match(powered.attributes['aria-label'], /powers: Nudge/);
+    const token = powered.children[0];
+    assert.ok(!token.classList.contains('power-nudge'));
+    assert.equal(token.children[1].className, 'power-icons');
+    assert.equal(token.children[1].children[0].children[0].src, 'data/power-icons/nudge.svg');
     assert.deepEqual(state.piles.dark.hand, ['nudge']);
     assert.deepEqual(state.piles.dark.discard, ['nudge']);
     const messages = () => elements['activity-log'].children.map(entry => entry.textContent);

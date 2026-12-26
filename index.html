@@ -10,7 +10,7 @@
 <body>
   <header class="topbar">
     <div><p class="eyebrow">A CHECKERS ROGUELIKE</p><h1>Advanced <span>Checkers</span></h1></div>
-    <div class="top-actions"><span id="record" class="record"></span><button id="online-toggle" class="button subtle" type="button">Play online</button><button id="settings-toggle" class="button subtle" type="button">Settings</button><button id="debug-toggle" class="button subtle" type="button">Debug</button></div>
+    <div class="top-actions"><span id="record" class="record"></span><button id="sound-toggle" class="button subtle" type="button" aria-pressed="true">Sound on</button><button id="online-toggle" class="button subtle" type="button">Play online</button><button id="settings-toggle" class="button subtle" type="button">Settings</button><button id="debug-toggle" class="button subtle" type="button">Debug</button></div>
   </header>
   <main>
     <div id="notice" class="notice" role="status" hidden></div>
@@ -26,8 +26,11 @@
     </section>
     <section id="settings" class="settings panel" hidden>
       <h2>Game settings</h2>
-      <p>Changes apply when you start a new game.</p>
+      <p>Game rules apply to the next game. Appearance and accessibility settings apply immediately and stay on this device.</p>
       <form id="settings-form">
+        <label>Skin <select name="skin"><option value="classic">Classic</option><option value="pixel">Pixel meadow</option></select></label>
+        <label><input name="sound" type="checkbox"> Sound effects</label>
+        <label><input name="motion" type="checkbox"> Animation</label>
         <label>Board size <select name="size"><option value="8">8 × 8</option><option value="6">6 × 6</option></select></label>
         <label>Computer difficulty <select name="computerDifficulty"><option value="randumb">RanDumb</option><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option><option value="expert">Expert</option></select></label>
         <label><input name="mandatoryCapture" type="checkbox"> Mandatory captures</label>
@@ -45,7 +48,7 @@
       </aside>
       <section class="board-area">
         <div class="board-heading"><div><p class="eyebrow">THE BOARD</p><h2 id="turn-label">Preparing game</h2></div><div id="turn-indicator" class="turn-indicator"></div></div>
-        <div id="board" class="board" aria-label="Checkers board"></div>
+        <div class="board-frame"><div id="board" class="board" aria-label="Checkers board"></div><div id="capture-effects" class="capture-effects" aria-hidden="true"></div></div>
         <p id="instruction" class="instruction">Select a piece to see its legal moves.</p>
         <div class="board-actions"><button id="end-jump" class="button" type="button" hidden>End turn</button><button id="draw" class="button subtle" type="button">Offer draw</button><button id="new-game" class="button subtle" type="button">New game</button></div>
       </section>
@@ -55,6 +58,7 @@
           <div id="human-info" class="player-info"></div>
           <div class="divider"></div>
           <h3>Your hand</h3><p class="hint">Play cards before moving.</p><div id="human-hand" class="cards"></div>
+          <div id="selected-card-detail" class="selected-card-detail" aria-live="polite" hidden></div>
           <div class="side-bottom"><span id="human-deck"></span></div>
         </aside>
         <section class="panel activity-panel" aria-labelledby="activity-heading">
@@ -66,6 +70,11 @@
     <section id="rewards" class="panel rewards" hidden></section>
     <section id="debug" class="panel debug" hidden><h2>Game debug</h2><pre id="debug-output"></pre></section>
   </main>
+  <dialog id="decision-dialog" aria-labelledby="dialog-title" aria-describedby="dialog-message">
+    <h2 id="dialog-title" data-dialog-title></h2>
+    <p id="dialog-message" data-dialog-message></p>
+    <div class="dialog-actions" data-dialog-actions></div>
+  </dialog>
   <script type="module" src="src/app.js"></script>
 </body>
 </html>

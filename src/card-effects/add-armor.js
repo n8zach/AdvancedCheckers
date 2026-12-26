@@ -7,6 +7,7 @@ export default {
   apply: ({ game, piece, operations }) => operations.applyPower(game, piece.id, 'armor', (piece.powers.armor || 0) + 1),
   power: {
     scope: 'piece', key: 'armor',
+    visual: { label: 'Armor', icon: 'data/power-icons/armor.svg', count: true },
     set(piece, value) {
       if (!Number.isSafeInteger(value) || value < 0) throw new Error('Power value must be a nonnegative integer');
       if (value) piece.powers.armor = value;
