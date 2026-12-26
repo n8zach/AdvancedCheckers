@@ -4,7 +4,7 @@ import { CONFIG, loadProgress, saveProgress, startHands, playFromHand, drawRepla
 import { applyCard, targets, cardDefinition } from './effects.js';
 import { moveDefinition } from './card-effects/index.js';
 import { cardUnavailableReason, targetRejection, cardMessage, moveSnapshot, moveMessages } from './activity.js';
-import { searchStrategy } from './computer-strategy.js';
+import { computerStrategy } from './computer-strategy.js';
 
 const UI_CONFIG = Object.freeze({ computerDelayMs: 450, computerPurchaseChance: 0.5 });
 const $ = id => document.getElementById(id);
@@ -239,7 +239,7 @@ function boardClick(row, col) {
 
 function computerTurn() {
   if (phase !== 'playing' || game.turn !== 'light') return;
-  const action = searchStrategy({ game, hand: piles.light.hand, cardByName, difficulty: computerDifficulty });
+  const action = computerStrategy({ game, hand: piles.light.hand, cardByName, difficulty: computerDifficulty });
   if (!action) return finish('dark');
   if (action.type === 'end') {
     endContinuation(game);

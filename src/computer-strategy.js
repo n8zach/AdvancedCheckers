@@ -3,10 +3,12 @@ import { applyCard, targets, validCardChoice } from './effects.js';
 import { cardDefinition, powerCardDefinition } from './card-effects/index.js';
 
 export const DIFFICULTIES = Object.freeze({
-  easy: Object.freeze({ depth: 1, timeMs: 40, nodes: 200 }),
-  normal: Object.freeze({ depth: 2, timeMs: 120, nodes: 1000 }),
-  hard: Object.freeze({ depth: 3, timeMs: 250, nodes: 3000 })
+  easy: Object.freeze({ depth: 1, timeMs: 20, nodes: 100 }),
+  medium: Object.freeze({ depth: 2, timeMs: 40, nodes: 200 }),
+  hard: Object.freeze({ depth: 3, timeMs: 120, nodes: 1000 }),
+  expert: Object.freeze({ depth: 4, timeMs: 250, nodes: 3000 })
 });
+export const DIFFICULTY_NAMES = Object.freeze(['randumb', ...Object.keys(DIFFICULTIES)]);
 
 const other = side => side === 'dark' ? 'light' : 'dark';
 const clone = value => structuredClone(value);
@@ -94,7 +96,7 @@ function applyAction(game, hand, action) {
 }
 
 // A strategy receives only its own hand, never opponent piles or unseen draws.
-export function searchStrategy({ game, hand, cardByName, difficulty = 'normal', limits, now = clock }) {
+export function searchStrategy({ game, hand, cardByName, difficulty = 'medium', limits, now = clock }) {
   const preset = limits || DIFFICULTIES[difficulty];
   if (!preset || !Number.isInteger(preset.depth) || preset.depth < 1 ||
       !Number.isFinite(preset.timeMs) || preset.timeMs < 0 ||
@@ -171,4 +173,10 @@ export function randomStrategy({ game, hand, cardByName, random = Math.random })
   if (game.continuation) choices.push({ type: 'end' });
   choices.push(...cardActions(game, hand, cardByName, () => false));
   return choices.length ? choices[Math.floor(random() * choices.length)] : null;
+}
+
+export function computerStrategy(options) {
+  const difficulty = options.difficulty ?? 'medium';
+  if (!DIFFICULTY_NAMES.includes(difficulty)) throw new Error('Invalid computer difficulty');
+  return difficulty === 'randumb' ? randomStrategy(options) : searchStrategy({ ...options, difficulty });
 }
