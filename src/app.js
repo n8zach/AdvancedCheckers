@@ -11,6 +11,8 @@ const $ = id => document.getElementById(id);
 let cards, progress, localProgress, game, piles, selectedPiece, selectedCard, retreatPiece, phase = 'loading', generation = 0, purchaseOffers = [];
 // mode: 'computer' (single player), 'host' (authoritative online player, dark) or 'guest' (mirrors host state, light).
 let mode = 'computer', me = 'dark', gameResult = null, net = null, outbox = [], onlineReady = false, connected = false;
+// Online rewards: the host holds { step, offers, shop } for both sides; guests mirror their own view in guestReward.
+let reward = null, guestReward = null;
 const randomItem = items => items[Math.floor(Math.random() * items.length)];
 const cardByName = name => cards.find(card => card.name === name);
 const foe = () => me === 'dark' ? 'light' : 'dark';
@@ -59,10 +61,7 @@ function setAvatar(id, side) {
 
 function startGame() {
   generation++;
-  if (mode === 'host') {
-    progress = newProgress(cards);
-    progress.settings = { ...localProgress.settings };
-  }
+  reward = guestReward = null;
   game = createGame(progress.settings);
   for (const side of ['dark', 'light']) game.players[side].wallet = progress.players[side].wallet;
   game.captureReward = CONFIG.captureReward;
@@ -345,6 +344,7 @@ function finish(result) {
   selectedPiece = selectedCard = retreatPiece = null;
   if (mode !== 'computer') {
     announceOnlineResult();
+    if (mode === 'host') beginOnlineRewards(result);
     renderOnlineOver();
     return render();
   }
@@ -372,6 +372,55 @@ function announceOnlineResult() {
   if (mode === 'host') outbox.push(resultText(gameResult, foe()));
 }
 
+const cardNames = list => list.map(card => card.name);
+
+function beginOnlineRewards(result) {
+  // As in computer mode, the loser's banker pricing resets and both players earn a free pick unless the game was drawn.
+  if (result !== 'draw') progress.players[result === 'dark' ? 'light' : 'dark'].bankerPurchases = 0;
+  const step = result === 'draw' ? 'shop' : 'pick';
+  reward = { step: { dark: step, light: step }, offers: {}, shop: {} };
+  for (const side of ['dark', 'light']) {
+    reward.offers[side] = cardNames(offers(cards));
+    reward.shop[side] = cardNames(offers(cards));
+  }
+}
+
+function rewardView(side) {
+  const other = side === 'dark' ? 'light' : 'dark';
+  return { step: reward.step[side], opponentStep: reward.step[other], offers: reward.offers[side], shop: reward.shop[side], banker: progress.players[side].bankerPurchases };
+}
+
+function rewardAction(side, action) {
+  if (phase === 'playing' || !reward) throw new Error('Rewards are not available right now.');
+  const player = progress.players[side];
+  if (action.type === 'pick') {
+    if (reward.step[side] !== 'pick' || !reward.offers[side].includes(action.name)) throw new Error('That card is not available to pick.');
+    player.deck.push(action.name);
+    reward.step[side] = 'shop';
+  } else if (action.type === 'buy') {
+    const card = cardByName(action.name);
+    if (reward.step[side] !== 'shop' || !card || !reward.shop[side].includes(card.name)) throw new Error('That card is not for sale.');
+    const price = purchasePrice(card, player.bankerPurchases);
+    if (player.wallet < price) throw new Error('Not enough points to buy that card.');
+    player.wallet -= price;
+    player.deck.push(card.name);
+    recordPurchase(card, player);
+    reward.shop[side] = reward.shop[side].filter(name => name !== card.name);
+  } else if (action.type === 'ready') {
+    if (reward.step[side] !== 'shop') throw new Error('Pick your free card first.');
+    reward.step[side] = 'ready';
+    if (reward.step.dark === 'ready' && reward.step.light === 'ready') return startGame();
+  } else throw new Error('Unknown action.');
+  renderOnlineOver();
+  render();
+  broadcast();
+}
+
+function sendReward(action) {
+  if (mode === 'guest') return net.send({ type: 'reward', action });
+  try { rewardAction(me, action); } catch (error) { showNotice(error.message); }
+}
+
 function renderOnlineOver() {
   const panel = $('rewards');
   panel.hidden = false;
@@ -379,16 +428,36 @@ function renderOnlineOver() {
   const heading = document.createElement('h2');
   heading.textContent = resultText(gameResult, me);
   panel.append(heading);
-  if (mode === 'host') {
-    const rematch = document.createElement('button');
-    rematch.className = 'button';
-    rematch.textContent = 'Rematch';
-    rematch.addEventListener('click', () => { if (net) startGame(); });
-    panel.append(rematch);
+  const view = mode === 'host' ? (reward && rewardView(me)) : guestReward;
+  if (!view) return;
+  const player = progress.players[me];
+  const subheading = document.createElement('h3');
+  const container = document.createElement('div');
+  container.className = 'cards';
+  if (view.step === 'pick') {
+    subheading.textContent = 'Choose one free card';
+    for (const name of view.offers) container.append(cardButton(cardByName(name), () => sendReward({ type: 'pick', name })));
+    panel.append(subheading, container);
+  } else if (view.step === 'shop') {
+    subheading.textContent = `Purchase offers · Wallet: ${player.wallet}`;
+    for (const name of view.shop) {
+      const card = cardByName(name);
+      const price = purchasePrice(card, view.banker);
+      container.append(cardButton(card, () => sendReward({ type: 'buy', name }), player.wallet < price, price));
+    }
+    const done = document.createElement('button');
+    done.className = 'button';
+    done.textContent = 'Done shopping';
+    done.addEventListener('click', () => sendReward({ type: 'ready' }));
+    panel.append(subheading, container, done);
   } else {
-    const waiting = document.createElement('p');
-    waiting.textContent = 'Waiting for the host to start a rematch.';
-    panel.append(waiting);
+    subheading.textContent = 'Waiting for your opponent to finish…';
+    panel.append(subheading);
+  }
+  if (view.step !== 'ready' && view.opponentStep === 'ready') {
+    const note = document.createElement('p');
+    note.textContent = 'Your opponent is ready for the next game.';
+    panel.append(note);
   }
 }
 
@@ -457,7 +526,11 @@ const masked = names => names.map(() => null);
 
 function snapshotFor(viewer) {
   const hide = side => side === viewer ? { ...piles[side], draw: masked(piles[side].draw) } : { ...piles[side], draw: masked(piles[side].draw), hand: masked(piles[side].hand) };
-  return { game, piles: { dark: hide('dark'), light: hide('light') }, phase, result: gameResult };
+  return {
+    game, piles: { dark: hide('dark'), light: hide('light') }, phase, result: gameResult,
+    wallets: { dark: progress.players.dark.wallet, light: progress.players.light.wallet },
+    reward: reward && rewardView(viewer)
+  };
 }
 
 // Sends the guest its view of the state plus the activity entries queued since the last update.
@@ -473,7 +546,9 @@ function receiveState({ state, log }) {
   phase = state.phase;
   gameResult = state.result;
   for (const message of log) addActivity(message);
-  syncWallets();
+  for (const side of ['dark', 'light']) progress.players[side].wallet = state.wallets[side];
+  guestReward = state.reward;
+  if (guestReward) progress.players[me].bankerPurchases = guestReward.banker;
   selectedCard = retreatPiece = null;
   selectedPiece = phase === 'playing' && game.turn === me && game.continuation ? game.continuation.pieceId : null;
   if (phase === 'playing') {
@@ -495,7 +570,9 @@ function handleMessage(message) {
     else if (message.type === 'draw-declined') showNotice('Your opponent declined the draw.');
     return;
   }
-  if (message.type === 'action') {
+  if (message.type === 'reward') {
+    try { rewardAction('light', message.action); } catch (error) { net.send({ type: 'error', message: error.message }); }
+  } else if (message.type === 'action') {
     try {
       perform('light', message.action);
     } catch (error) { net.send({ type: 'error', message: error.message }); }

@@ -121,6 +121,28 @@ test('host and guest play a synchronized online game with hidden hands', async (
     assert.equal(text(hostDoc), 'Your turn');
     assert.equal(text(guestDoc), 'Opponent’s turn');
     assert.ok(hostDoc.elements['activity-log'].children.some(entry => entry.textContent.startsWith('Opponent moved')));
+
+    // A draw skips the free pick; both players shop, then the next game starts once both are done.
+    within(hostDoc, () => hostDoc.elements.draw.click());
+    await settle();
+    for (const doc of [hostDoc, guestDoc]) {
+      assert.equal(text(doc), 'Game over');
+      assert.equal(doc.elements.rewards.hidden, false);
+      assert.match(doc.elements.rewards.children[1].textContent, /^Purchase offers/);
+    }
+    within(hostDoc, () => hostDoc.elements.rewards.children[3].click());
+    await settle();
+    assert.equal(text(hostDoc), 'Game over');
+    assert.match(guestDoc.elements.rewards.children.at(-1).textContent, /ready for the next game/);
+    globalThis.document = guestDoc;
+    guestDoc.elements.rewards.children[3].click();
+    await settle();
+    globalThis.document = hostDoc;
+    for (const doc of [hostDoc, guestDoc]) {
+      assert.equal(doc.elements.rewards.hidden, true);
+      assert.ok(['Your turn', 'Opponent’s turn'].includes(text(doc)));
+    }
+    assert.equal(text(hostDoc), 'Your turn');
   } finally {
     Object.assign(globalThis, originals);
   }
