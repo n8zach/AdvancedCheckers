@@ -6,6 +6,8 @@ import { moveDefinition } from './card-effects/index.js';
 import { cardUnavailableReason, targetRejection, cardMessage, moveSnapshot, moveMessages } from './activity.js';
 import { createConnection } from './online.js';
 
+// Bump when the host/guest messages change so mismatched (e.g. cached) pages are detected.
+const PROTOCOL_VERSION = 2;
 const UI_CONFIG = Object.freeze({ computerDelayMs: 450, computerCardChance: 0.5, computerPurchaseChance: 0.5, computerContinueJumpChance: 0.5 });
 const $ = id => document.getElementById(id);
 let cards, progress, localProgress, game, piles, selectedPiece, selectedCard, retreatPiece, phase = 'loading', generation = 0, purchaseOffers = [];
@@ -527,7 +529,7 @@ const masked = names => names.map(() => null);
 function snapshotFor(viewer) {
   const hide = side => side === viewer ? { ...piles[side], draw: masked(piles[side].draw) } : { ...piles[side], draw: masked(piles[side].draw), hand: masked(piles[side].hand) };
   return {
-    game, piles: { dark: hide('dark'), light: hide('light') }, phase, result: gameResult,
+    version: PROTOCOL_VERSION, game, piles: { dark: hide('dark'), light: hide('light') }, phase, result: gameResult,
     wallets: { dark: progress.players.dark.wallet, light: progress.players.light.wallet },
     reward: reward && rewardView(viewer)
   };
@@ -541,6 +543,10 @@ function broadcast() {
 }
 
 function receiveState({ state, log }) {
+  if (state.version !== PROTOCOL_VERSION) {
+    showNotice('The host is running a different version of the game. Refresh this page (clear cached data if needed) and join again.');
+    return leaveOnline();
+  }
   game = state.game;
   piles = state.piles;
   phase = state.phase;
@@ -570,7 +576,12 @@ function handleMessage(message) {
     else if (message.type === 'draw-declined') showNotice('Your opponent declined the draw.');
     return;
   }
-  if (message.type === 'reward') {
+  if (message.type === 'hello') {
+    if (message.version !== PROTOCOL_VERSION) {
+      showNotice('Your opponent is running a different version of the game, so rewards may not work. Ask them to refresh.');
+      net.send({ type: 'error', message: 'Your game is out of date. Refresh the page (clear cached data if needed) and join again.' });
+    }
+  } else if (message.type === 'reward') {
     try { rewardAction('light', message.action); } catch (error) { net.send({ type: 'error', message: error.message }); }
   } else if (message.type === 'action') {
     try {
@@ -605,6 +616,7 @@ function connectionHandlers() {
         setOnlineStatus('Opponent connected. You play dark.');
         startGame();
       } else {
+        net.send({ type: 'hello', version: PROTOCOL_VERSION });
         setOnlineStatus('Connected. You play light; the host moves first.');
         showNotice('Connected to the host.');
       }

@@ -122,6 +122,43 @@ test('host and guest play a synchronized online game with hidden hands', async (
     assert.equal(text(guestDoc), 'Opponent’s turn');
     assert.ok(hostDoc.elements['activity-log'].children.some(entry => entry.textContent.startsWith('Opponent moved')));
 
+    // Play random legal moves until someone wins, then both players must see the free-pick step.
+    const { getLegalMoves } = await import('../src/engine.js');
+    for (let turns = 0; turns < 3000 && hostDoc.elements.rewards.hidden; turns++) {
+      const { game } = JSON.parse(hostDoc.elements['debug-output'].textContent);
+      const doc = game.turn === 'dark' ? hostDoc : guestDoc;
+      const pieces = game.continuation ? game.pieces.filter(item => item.id === game.continuation.pieceId) : game.pieces.filter(item => item.side === game.turn);
+      const options = pieces.flatMap(item => getLegalMoves(game, item.id).map(move => ({ item, move })));
+      globalThis.document = doc;
+      if (!options.length) { doc.elements['end-jump'].click(); await settle(); continue; }
+      const { item, move } = options[Math.floor(Math.random() * options.length)];
+      square(doc, item.row, item.col).click();
+      square(doc, move.row, move.col).click();
+      await settle();
+    }
+    globalThis.document = hostDoc;
+    for (const doc of [hostDoc, guestDoc]) {
+      assert.equal(doc.elements.rewards.hidden, false);
+      assert.equal(doc.elements.rewards.children[1].textContent, 'Choose one free card');
+    }
+    const pick = doc => doc.elements.rewards.children[2].children[0];
+    globalThis.document = guestDoc;
+    pick(guestDoc).click();
+    await settle();
+    globalThis.document = hostDoc;
+    assert.match(guestDoc.elements.rewards.children[1].textContent, /^Purchase offers/);
+    pick(hostDoc).click();
+    await settle();
+    assert.match(hostDoc.elements.rewards.children[1].textContent, /^Purchase offers/);
+    globalThis.document = guestDoc;
+    guestDoc.elements.rewards.children[3].click();
+    await settle();
+    globalThis.document = hostDoc;
+    hostDoc.elements.rewards.children[3].click();
+    await settle();
+    assert.equal(hostDoc.elements.rewards.hidden, true);
+    assert.equal(guestDoc.elements.rewards.hidden, true);
+
     // A draw skips the free pick; both players shop, then the next game starts once both are done.
     within(hostDoc, () => hostDoc.elements.draw.click());
     await settle();
