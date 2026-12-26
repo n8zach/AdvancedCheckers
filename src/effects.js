@@ -21,6 +21,23 @@ export function targets(game, side, name) {
   return definition ? definition.targets(contextFor(game, side, name)) : [];
 }
 
+// Validation may reject individual target/destination combinations returned by a module.
+export function validCardChoice(game, side, card, target) {
+  const definition = cardDefinition(card.name);
+  if (!definition?.validate) return true;
+  const context = {
+    game, side, target, card, operations, config: EFFECT_CONFIG,
+    player: game.players[side], piece: game.pieces.find(item => item.id === target.pieceId)
+  };
+  try {
+    definition.validate(context);
+    return true;
+  } catch (error) {
+    if (!(error instanceof Error) || error.name !== 'Error') throw error;
+    return false;
+  }
+}
+
 export function applyCard(game, side, card, target) {
   if (game.turn !== side || game.continuation || game.winner) throw new Error('Cards can only be played before your move.');
   if (game.players[side].wallet < card.cost) throw new Error('Not enough currency.');

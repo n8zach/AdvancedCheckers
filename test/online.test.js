@@ -28,10 +28,35 @@ const ids = ['activity-log', 'notice', 'rewards', 'record', 'turn-label', 'turn-
 
 function makeDocument() {
   const elements = Object.fromEntries(ids.map(id => [id, new Element(id)]));
-  elements['settings-form'].elements = { mandatoryCapture: {}, multiJump: {}, size: {} };
+  elements['settings-form'].elements = { mandatoryCapture: {}, multiJump: {}, size: {}, computerDifficulty: {} };
   elements['online-code'].value = '';
   return { elements, getElementById: id => elements[id], createElement: () => new Element() };
 }
+
+test('computer strategy executes through the shared action flow', async () => {
+  const csv = await readFile(new URL('../data/cards.csv', import.meta.url), 'utf8');
+  const doc = makeDocument();
+  const timers = [];
+  const originals = { document: globalThis.document, fetch: globalThis.fetch, localStorage: globalThis.localStorage, setTimeout: globalThis.setTimeout };
+  globalThis.document = doc;
+  globalThis.fetch = async () => ({ ok: true, text: async () => csv });
+  globalThis.localStorage = { getItem: () => null, setItem() {} };
+  globalThis.setTimeout = callback => { timers.push(callback); return timers.length; };
+  try {
+    await import('../src/app.js?computer-integration');
+    for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+    const square = (row, col) => doc.elements.board.children[(7 - row) * 8 + 7 - col];
+    square(2, 1).click();
+    square(3, 0).click();
+    assert.equal(doc.elements['turn-label'].textContent, 'Computer’s turn');
+    for (let i = 0; i < 100 && timers.length; i++) timers.shift()();
+    assert.equal(doc.elements['turn-label'].textContent, 'Your turn');
+    assert.ok(doc.elements['activity-log'].children.some(entry => entry.textContent.startsWith('Computer moved')));
+    assert.ok(!doc.elements['notice'].textContent.includes('Computer turn failed'));
+  } finally {
+    Object.assign(globalThis, originals);
+  }
+});
 
 test('host and guest play a synchronized online game with hidden hands', async () => {
   const csv = await readFile(new URL('../data/cards.csv', import.meta.url), 'utf8');
@@ -73,7 +98,8 @@ test('host and guest play a synchronized online game with hidden hands', async (
   }
   const originals = { document: globalThis.document, fetch: globalThis.fetch, localStorage: globalThis.localStorage, setTimeout: globalThis.setTimeout, Peer: globalThis.Peer, confirm: globalThis.confirm };
   globalThis.fetch = async () => ({ ok: true, text: async () => csv });
-  globalThis.localStorage = { getItem: () => null, setItem() {} };
+  let saved;
+  globalThis.localStorage = { getItem: () => null, setItem(_key, value) { saved = JSON.parse(value); } };
   globalThis.setTimeout = () => 0;
   globalThis.Peer = FakePeer;
   globalThis.confirm = () => true;
@@ -103,6 +129,14 @@ test('host and guest play a synchronized online game with hidden hands', async (
     assert.equal(guestDoc.elements['my-side'].textContent, 'Light');
     assert.ok(guestDoc.elements['human-hand'].children.every(child => child.children.length === 2));
     assert.ok(guestDoc.elements['computer-hand'].children.every(child => child.textContent === 'Hidden card'));
+
+    within(hostDoc, () => {
+      const form = hostDoc.elements['settings-form'];
+      form.elements.computerDifficulty.value = 'expert';
+      form.listeners.submit({ preventDefault() {} });
+    });
+    assert.equal(saved.settings.computerDifficulty, 'expert');
+    assert.equal(JSON.parse(hostDoc.elements['debug-output'].textContent).progress.settings.computerDifficulty, 'medium');
 
     const square = (doc, row, col, size = 8) => doc.elements.board.children[doc === hostDoc ? (size - 1 - row) * size + size - 1 - col : row * size + col];
     within(hostDoc, () => { square(hostDoc, 2, 1).click(); square(hostDoc, 3, 0).click(); });
@@ -180,6 +214,8 @@ test('host and guest play a synchronized online game with hidden hands', async (
       assert.ok(['Your turn', 'Opponent’s turn'].includes(text(doc)));
     }
     assert.equal(text(hostDoc), 'Your turn');
+    within(hostDoc, () => hostDoc.elements['online-leave'].click());
+    assert.equal(JSON.parse(hostDoc.elements['debug-output'].textContent).progress.settings.computerDifficulty, 'expert');
   } finally {
     Object.assign(globalThis, originals);
   }

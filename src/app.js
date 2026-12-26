@@ -5,12 +5,13 @@ import { applyCard, targets, cardDefinition } from './effects.js';
 import { moveDefinition } from './card-effects/index.js';
 import { cardUnavailableReason, targetRejection, cardMessage, moveSnapshot, moveMessages } from './activity.js';
 import { createConnection } from './online.js';
+import { computerStrategy } from './computer-strategy.js';
 
 // Bump when the host/guest messages change so mismatched (e.g. cached) pages are detected.
 const PROTOCOL_VERSION = 2;
-const UI_CONFIG = Object.freeze({ computerDelayMs: 450, computerCardChance: 0.5, computerPurchaseChance: 0.5, computerContinueJumpChance: 0.5 });
+const UI_CONFIG = Object.freeze({ computerDelayMs: 450, computerPurchaseChance: 0.5 });
 const $ = id => document.getElementById(id);
-let cards, progress, localProgress, game, piles, selectedPiece, selectedCard, retreatPiece, phase = 'loading', generation = 0, purchaseOffers = [];
+let cards, progress, localProgress, game, piles, computerDifficulty, selectedPiece, selectedCard, retreatPiece, phase = 'loading', generation = 0, purchaseOffers = [];
 // mode: 'computer' (single player), 'host' (authoritative online player, dark) or 'guest' (mirrors host state, light).
 let mode = 'computer', me = 'dark', gameResult = null, net = null, outbox = [], onlineReady = false, connected = false;
 // Online rewards: the host holds { step, offers, shop } for both sides; guests mirror their own view in guestReward.
@@ -65,6 +66,7 @@ function startGame() {
   generation++;
   reward = guestReward = null;
   game = createGame(progress.settings);
+  computerDifficulty = progress.settings.computerDifficulty;
   for (const side of ['dark', 'light']) game.players[side].wallet = progress.players[side].wallet;
   game.captureReward = CONFIG.captureReward;
   piles = startHands(progress);
@@ -304,27 +306,9 @@ function boardClick(row, col) {
 
 function computerTurn() {
   if (mode !== 'computer' || phase !== 'playing' || game.turn !== 'light') return;
-  if (game.continuation && Math.random() >= UI_CONFIG.computerContinueJumpChance) {
-    perform('light', { type: 'endJump' });
-    render();
-    return;
-  }
-  if (!game.continuation) {
-    for (let index = piles.light.hand.length - 1; index >= 0; index--) {
-      const card = cardByName(piles.light.hand[index]);
-      const choices = targets(game, 'light', card.name);
-      if (game.players.light.wallet < card.cost || !choices.length || Math.random() >= UI_CONFIG.computerCardChance) continue;
-      const target = { ...randomItem(choices) };
-      const destinations = cardDefinition(card.name).destinations;
-      if (destinations) Object.assign(target, randomItem(destinations(game, 'light')));
-      perform('light', { type: 'card', index, target });
-      if (phase !== 'playing') return render();
-    }
-  }
-  const moves = game.pieces.filter(piece => piece.side === 'light').flatMap(piece => getLegalMoves(game, piece.id).map(move => ({ pieceId: piece.id, ...move })));
-  if (!moves.length) return finish('dark');
-  const move = randomItem(moves);
-  perform('light', { type: 'move', ...move });
+  const action = computerStrategy({ game, hand: piles.light.hand, cardByName, difficulty: computerDifficulty });
+  if (!action) return finish('dark');
+  perform('light', action.type === 'end' ? { type: 'endJump' } : action);
   render();
   if (phase === 'playing' && game.turn === 'light') scheduleComputer();
 }
@@ -711,9 +695,11 @@ async function initialize() {
     const form = $('settings-form');
     for (const name of ['mandatoryCapture', 'multiJump']) form.elements[name].checked = progress.settings[name];
     form.elements.size.value = progress.settings.size;
+    form.elements.computerDifficulty.value = progress.settings.computerDifficulty;
     form.addEventListener('submit', event => {
       event.preventDefault();
       localProgress.settings.size = Number(form.elements.size.value);
+      localProgress.settings.computerDifficulty = form.elements.computerDifficulty.value;
       for (const name of ['mandatoryCapture', 'multiJump']) localProgress.settings[name] = form.elements[name].checked;
       saveProgress(localStorage, localProgress);
       $('settings').hidden = true;
