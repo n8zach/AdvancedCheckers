@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createGame, getLegalMoves, applyMove, endContinuation } from '../src/engine.js';
 import { registerCard } from '../src/card-effects/index.js';
 import { applyCard } from '../src/effects.js';
-import { evaluatePosition, searchStrategy, randomStrategy, DIFFICULTIES } from '../src/computer-strategy.js';
+import { computerStrategy, evaluatePosition, searchStrategy, DIFFICULTIES, DIFFICULTY_NAMES } from '../src/computer-strategy.js';
 import { newProgress, loadProgress, saveProgress, playFromHand, drawReplacements, CONFIG } from '../src/progression.js';
 
 const piece = (id, side, row, col, king = false) => ({ id, side, row, col, king, powers: {} });
@@ -139,24 +139,63 @@ test('budget exhaustion returns a legal fallback and presets increase limits', (
   let time = 0;
   const result = choose(game, [], [], { limits: { depth: 3, timeMs: 1, nodes: 1 }, now: () => time++ });
   assert.ok(legalActions(game).some(action => action.pieceId === result.pieceId && action.row === result.row && action.col === result.col));
-  assert.deepEqual(Object.values(DIFFICULTIES).map(value => value.depth), [1, 2, 3]);
-  assert.ok(DIFFICULTIES.easy.timeMs < DIFFICULTIES.normal.timeMs && DIFFICULTIES.normal.timeMs < DIFFICULTIES.hard.timeMs);
-  assert.ok(DIFFICULTIES.easy.nodes < DIFFICULTIES.normal.nodes && DIFFICULTIES.normal.nodes < DIFFICULTIES.hard.nodes);
+  assert.deepEqual(DIFFICULTIES, {
+    easy: { depth: 1, timeMs: 20, nodes: 100 },
+    medium: { depth: 2, timeMs: 40, nodes: 200 },
+    hard: { depth: 3, timeMs: 120, nodes: 1000 },
+    expert: { depth: 4, timeMs: 250, nodes: 3000 }
+  });
   assert.throws(() => choose(game, [], [], { limits: { depth: 0, timeMs: 1, nodes: 1 } }), /difficulty/);
-  assert.ok(randomStrategy({ game, hand: [], cardByName: lookup([]), random: () => 0 }));
 });
 
-test('difficulty persists and old saved settings migrate to Normal', () => {
+test('RanDumb randomly chooses moves, card actions and continuation actions', () => {
+  const game = position();
+  const card = { name: 'stock pile', cost: 0 };
+  const options = { game, hand: [card.name], cardByName: lookup([card]), difficulty: 'randumb' };
+  const first = computerStrategy({ ...options, random: () => 0 });
+  const last = computerStrategy({ ...options, random: () => 0.999 });
+  assert.equal(first.type, 'move');
+  assert.equal(last.type, 'card');
+  assert.equal(last.card.name, card.name);
+  game.pieces = [piece('l', 'light', 3, 2), piece('d1', 'dark', 2, 3), piece('d2', 'dark', 0, 5)];
+  game.continuation = { pieceId: 'l', jumped: [] };
+  assert.equal(computerStrategy({ ...options, random: () => 0 }).kind, 'capture');
+  assert.equal(computerStrategy({ ...options, random: () => 0.999 }).type, 'end');
+});
+
+test('all other difficulty levels use search rather than randomness', () => {
+  const game = position();
+  game.pieces = [piece('l', 'light', 3, 2), piece('d', 'dark', 2, 3)];
+  for (const difficulty of ['easy', 'medium', 'hard', 'expert']) {
+    let clockCalls = 0;
+    const action = computerStrategy({
+      game, hand: [], cardByName: lookup([]), difficulty,
+      random: () => { throw new Error('random strategy used'); },
+      now: () => { clockCalls++; return 0; }
+    });
+    assert.equal(action.kind, 'capture', difficulty);
+    assert.ok(clockCalls > 0, difficulty);
+  }
+  assert.throws(() => computerStrategy({ game, hand: [], cardByName: lookup([]), difficulty: 'unknown' }), /difficulty/);
+});
+
+test('difficulty persists and legacy Normal or missing settings migrate to Medium', () => {
   const cards = [{ name: 'one', level: 'intro', quantity: 1 }];
   const data = new Map();
   const storage = { getItem: key => data.get(key), setItem: (key, value) => data.set(key, value) };
   const progress = newProgress(cards);
-  progress.settings.computerDifficulty = 'hard';
+  for (const difficulty of DIFFICULTY_NAMES) {
+    progress.settings.computerDifficulty = difficulty;
+    saveProgress(storage, progress);
+    assert.equal(loadProgress(storage, cards).settings.computerDifficulty, difficulty);
+  }
+  progress.settings.computerDifficulty = 'normal';
   saveProgress(storage, progress);
-  assert.equal(loadProgress(storage, cards).settings.computerDifficulty, 'hard');
+  assert.equal(loadProgress(storage, cards).settings.computerDifficulty, 'medium');
   delete progress.settings.computerDifficulty;
   saveProgress(storage, progress);
-  assert.equal(loadProgress(storage, cards).settings.computerDifficulty, CONFIG.defaults.computerDifficulty);
+  assert.equal(loadProgress(storage, cards).settings.computerDifficulty, 'medium');
+  assert.equal(CONFIG.defaults.computerDifficulty, 'medium');
   progress.settings.computerDifficulty = 'impossible';
   saveProgress(storage, progress);
   assert.throws(() => loadProgress(storage, cards), /settings/);

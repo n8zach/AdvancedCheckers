@@ -66,7 +66,7 @@ for (const size of [6, 8]) test(`${size}x${size} board places dark below light a
   elements['settings-form'].elements = { mandatoryCapture: {}, multiJump: {}, size: {}, computerDifficulty: {} };
   const csv = await readFile(new URL('../data/cards.csv', import.meta.url), 'utf8');
   const saved = {
-    settings: { size, mandatoryCapture: false, multiJump: true, computerMayOfferDraw: false },
+    settings: { size, mandatoryCapture: false, multiJump: true, computerMayOfferDraw: false, computerDifficulty: size === 6 ? 'randumb' : 'normal' },
     stats: { wins: 0, losses: 0, draws: 0 },
     players: {
       dark: { deck: ['nudge', 'nudge'], wallet: 10, bankerPurchases: 0 },
@@ -80,10 +80,12 @@ for (const size of [6, 8]) test(`${size}x${size} board places dark below light a
   globalThis.fetch = async () => ({ ok: true, text: async () => csv });
   globalThis.localStorage = { getItem: () => JSON.stringify(saved), setItem() {} };
   globalThis.setTimeout = callback => { timers.push(callback); };
-  Math.random = () => 0;
+  let randomCalls = 0;
+  Math.random = () => { randomCalls++; return 0; };
   try {
     await import(`../src/app.js?board-size=${size}`);
     await new Promise(resolve => setImmediate(resolve));
+    assert.equal(elements['settings-form'].elements.computerDifficulty.value, size === 6 ? 'randumb' : 'medium');
     const clickCard = () => elements['human-hand'].children[0].click();
     const square = (row, col) => elements.board.children[(size - 1 - row) * size + size - 1 - col];
     const clickSquare = (row, col) => square(row, col).click();
@@ -113,6 +115,9 @@ for (const size of [6, 8]) test(`${size}x${size} board places dark below light a
     assert.ok(afterMove.game.pieces.some(piece => piece.side === 'dark' && piece.row === toRow && piece.col === toCol));
     assert.ok(messages().some(message => message.startsWith('You moved')));
     assert.equal(timers.length, 1);
+    randomCalls = 0;
+    timers.shift()();
+    assert.equal(randomCalls > 0, size === 6);
     for (let count = 0; timers.length && count < 10; count++) timers.shift()();
     assert.ok(messages().some(message => message.startsWith('Computer moved')));
     const afterComputer = JSON.parse(elements['debug-output'].textContent);
