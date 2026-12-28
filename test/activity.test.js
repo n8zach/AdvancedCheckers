@@ -190,7 +190,7 @@ for (const size of [6, 8]) test(`${size}x${size} board places dark below light a
     clickCard();
     clickSquare(0, 1);
     const state = JSON.parse(elements['debug-output'].textContent);
-    assert.equal(state.game.players.dark.wallet, 0);
+    assert.equal(state.game.players.dark.wallet, 10);
     assert.equal(state.game.pieces.find(piece => piece.row === 0 && piece.col === 1).powers.nudge, true);
     const powered = square(0, 1);
     assert.match(powered.attributes['aria-label'], /powers: Nudge/);

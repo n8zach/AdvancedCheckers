@@ -67,9 +67,9 @@ test('computer strategy executes through the shared action flow', async () => {
     assert.equal(doc.elements.record.textContent, 'Computer run: 0 wins · 0 losses · 0 draws');
     assert.equal(doc.elements['match-difficulty'].textContent, 'Current match difficulty: Medium');
     assert.deepEqual(savedProgress.stats, { wins: 0, losses: 0, draws: 0 });
-    assert.deepEqual(savedProgress.players.dark.deck, newProgress(cards).players.dark.deck);
-    assert.equal(savedProgress.players.dark.wallet, 0);
-    assert.equal(savedProgress.players.light.wallet, 0);
+    assert.deepEqual(savedProgress.players.dark.deck, initialProgress.players.dark.deck);
+    assert.equal(savedProgress.players.dark.wallet, 8);
+    assert.equal(savedProgress.players.light.wallet, 5);
     const form = doc.elements['settings-form'];
     form.elements.computerDifficulty.value = 'expert';
     form.listeners.submit({ preventDefault() {} });
@@ -92,9 +92,8 @@ test('computer strategy executes through the shared action flow', async () => {
     assert.equal(doc.elements['game-result'].hidden, true);
     assert.equal(doc.elements['match-difficulty'].textContent, 'Current match difficulty: Expert');
     assert.deepEqual(savedProgress.stats, { wins: 0, losses: 0, draws: 1 });
-    assert.deepEqual(savedProgress.players.dark.deck, newProgress(cards).players.dark.deck);
-    assert.equal(savedProgress.players.dark.wallet, 0);
-    assert.equal(savedProgress.players.light.wallet, 0);
+    assert.deepEqual(savedProgress.players.dark.deck, initialProgress.players.dark.deck);
+    assert.ok(savedProgress.players.dark.wallet > 0 || savedProgress.players.light.wallet > 0);
     doc.elements.draw.click();
     assert.equal(doc.elements.record.textContent, 'Computer run: 0 wins · 0 losses · 2 draws');
     doc.elements['new-run'].click();
@@ -313,10 +312,7 @@ test('host and guest play a synchronized online game with hidden hands', async (
     for (const [doc, side] of [[hostDoc, 'dark'], [guestDoc, 'light']]) assert.equal(doc.elements.record.textContent, sessionRecord(side, 1));
     const expectedDeck = newProgress(parseCards(csv)).players.dark.deck;
     const hostProgress = JSON.parse(hostDoc.elements['debug-output'].textContent).progress;
-    assert.deepEqual(hostProgress.players.dark.deck, expectedDeck);
-    assert.deepEqual(hostProgress.players.light.deck, expectedDeck);
-    assert.equal(hostProgress.players.dark.wallet, 0);
-    assert.equal(hostProgress.players.light.wallet, 0);
+    for (const side of ['dark', 'light']) assert.deepEqual(hostProgress.players[side].deck.slice(0, expectedDeck.length), expectedDeck);
     within(hostDoc, () => hostDoc.elements['online-leave'].click());
     await settle();
     assert.equal(JSON.parse(hostDoc.elements['debug-output'].textContent).progress.settings.computerDifficulty, 'expert');

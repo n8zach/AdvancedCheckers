@@ -103,7 +103,6 @@ function setAvatar(id, side) {
 
 function startGame() {
   generation++;
-  progress.players = newProgress(cards).players;
   persist();
   pendingEvents = [];
   $('capture-effects').replaceChildren();
@@ -894,7 +893,10 @@ async function startComputerMatch(newRun = false) {
   })) return;
   if (mode !== 'computer' || currentGeneration !== generation) return;
   if (phase === 'playing') { finishGame(progress, cards, 'light'); persist(); addActivity('You abandoned the match.'); }
-  if (newRun) progress.stats = newRecord();
+  if (newRun) {
+    progress.stats = newRecord();
+    progress.players = newProgress(cards).players;
+  }
   startGame();
 }
 
