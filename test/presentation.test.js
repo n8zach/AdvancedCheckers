@@ -1,14 +1,30 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { createGame, applyMove, applyPlayerPower } from '../src/engine.js';
 import { applyCard } from '../src/effects.js';
-import { loadPresentation, savePresentation, presentationSnapshot, presentationEvents, piecePowerIndicators, pieceVisualIndicators, showCaptureFeedback, createWalletDisplay, createSound, PRESENTATION_KEY } from '../src/presentation.js';
+import { loadPresentation, savePresentation, presentationSnapshot, presentationEvents, resultPresentation, piecePowerIndicators, pieceVisualIndicators, showCaptureFeedback, createWalletDisplay, createSound, PRESENTATION_KEY } from '../src/presentation.js';
 import { registerCard } from '../src/card-effects/index.js';
 
 function storage(initial = {}) {
   const data = { ...initial };
   return { getItem: key => data[key] ?? null, setItem: (key, value) => { data[key] = value; } };
 }
+
+test('result banner is centered over the board', async () => {
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  const css = await readFile(new URL('../src/style.css', import.meta.url), 'utf8');
+  assert.match(html, /<div class="board-frame">[\s\S]*?<div class="result-overlay" role="status" aria-live="polite" aria-atomic="true"><div id="game-result"/);
+  const frame = css.match(/\.board-frame\s*{([^}]*)}/)?.[1];
+  const overlay = css.match(/\.result-overlay\s*{([^}]*)}/)?.[1];
+  const banner = css.match(/\.game-result\s*{([^}]*)}/)?.[1];
+  assert.match(frame || '', /position:relative/);
+  assert.match(overlay || '', /position:absolute/);
+  assert.match(overlay || '', /inset:0/);
+  assert.match(overlay || '', /place-items:center/);
+  assert.match(overlay || '', /pointer-events:none/);
+  assert.match(banner || '', /width:min\(90%,520px\)/);
+});
 
 test('appearance defaults preserve classic and migrate independently of saved game progress', () => {
   const store = storage({ 'advanced-checkers-v1': '{"old":"progress"}' });
@@ -34,7 +50,7 @@ test('state changes yield distinct events, including repeated armor changes', ()
   game.turn = 'light';
   game.winner = 'dark';
   assert.deepEqual(presentationEvents(before, game, { type: 'move', kind: 'capture' }).map(event => event.type),
-    ['move', 'king', 'armorGain', 'capture', 'turn', 'win']);
+    ['move', 'king', 'armorGain', 'capture', 'turn']);
   const armored = presentationSnapshot(game);
   piece.powers.armor = 1;
   assert.deepEqual(presentationEvents(armored, game).map(event => event.type), ['armorLoss']);
@@ -176,7 +192,17 @@ test('wallet display restarts a pulse on each increase without restarting on oth
   assert.equal(wallet.element.children[1].textContent, '2');
 });
 
-test('coin sound respects the mute preference', () => {
+test('outcomes use player perspective and distinct sounds', () => {
+  for (const side of ['dark', 'light']) {
+    const other = side === 'dark' ? 'light' : 'dark';
+    assert.deepEqual(resultPresentation(side, side), { text: 'You won!', sound: 'win' });
+    assert.deepEqual(resultPresentation(other, side), { text: 'Your opponent won.', sound: 'loss' });
+    assert.deepEqual(resultPresentation('draw', side), { text: 'Match drawn.', sound: 'draw' });
+    assert.equal(resultPresentation(other, side, 'The computer').text, 'The computer won.');
+  }
+});
+
+test('game sounds are distinct and respect the mute preference', () => {
   const original = globalThis.window;
   let enabled = true;
   const frequencies = [];
@@ -193,9 +219,16 @@ test('coin sound respects the mute preference', () => {
     sound.unlock();
     sound.play('coin');
     assert.deepEqual(frequencies, [988, 1319, 1976]);
+    for (const type of ['win', 'loss', 'draw']) {
+      const start = frequencies.length;
+      sound.play(type);
+      assert.deepEqual(frequencies.slice(start), { win: [523, 659, 784, 1047], loss: [392, 330, 262], draw: [440, 392] }[type]);
+    }
     enabled = false;
+    const count = frequencies.length;
     sound.play('coin');
-    assert.equal(frequencies.length, 3);
+    sound.play('loss');
+    assert.equal(frequencies.length, count);
   } finally { globalThis.window = original; }
 });
 

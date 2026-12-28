@@ -14,6 +14,7 @@ export function newProgress(cards) {
   return {
     settings: { ...CONFIG.defaults },
     stats: { wins: 0, losses: 0, draws: 0 },
+    runStatsVersion: 1,
     players: Object.fromEntries(['dark', 'light'].map(side => [side, { deck: [...deck], wallet: CONFIG.initialWallet, bankerPurchases: 0 }]))
   };
 }
@@ -25,13 +26,18 @@ export function loadProgress(storage, cards) {
   const saved = JSON.parse(raw);
   const names = new Set(cards.map(card => card.name));
   if (!saved.players || !saved.stats || !saved.settings) throw new Error('Saved progress has an invalid format.');
+  if (['wins', 'losses', 'draws'].some(key => !Number.isInteger(saved.stats[key]) || saved.stats[key] < 0)) throw new Error('Saved settings or statistics are invalid.');
+  if (saved.runStatsVersion === undefined) {
+    saved.stats = { wins: 0, losses: 0, draws: 0 };
+    saved.runStatsVersion = 1;
+  } else if (saved.runStatsVersion !== 1) throw new Error('Saved run statistics version is unsupported.');
   if (saved.settings.computerDifficulty === undefined) saved.settings.computerDifficulty = CONFIG.defaults.computerDifficulty;
   if (saved.settings.computerDifficulty === 'normal') saved.settings.computerDifficulty = 'medium';
   for (const side of ['dark', 'light']) {
     const player = saved.players[side];
     if (!player || !Array.isArray(player.deck) || player.deck.some(name => !names.has(name)) || !Number.isFinite(player.wallet) || player.wallet < 0 || !Number.isInteger(player.bankerPurchases) || player.bankerPurchases < 0) throw new Error(`Saved ${side} progress is invalid or references missing cards.`);
   }
-  if (!CONFIG.sizes.includes(saved.settings.size) || !DIFFICULTY_NAMES.includes(saved.settings.computerDifficulty) || ['mandatoryCapture', 'multiJump', 'computerMayOfferDraw'].some(key => typeof saved.settings[key] !== 'boolean') || ['wins', 'losses', 'draws'].some(key => !Number.isInteger(saved.stats[key]) || saved.stats[key] < 0)) throw new Error('Saved settings or statistics are invalid.');
+  if (!CONFIG.sizes.includes(saved.settings.size) || !DIFFICULTY_NAMES.includes(saved.settings.computerDifficulty) || ['mandatoryCapture', 'multiJump', 'computerMayOfferDraw'].some(key => typeof saved.settings[key] !== 'boolean')) throw new Error('Saved settings or statistics are invalid.');
   return saved;
 }
 

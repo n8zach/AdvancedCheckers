@@ -6,17 +6,20 @@ import { moveDefinition } from './card-effects/index.js';
 import { cardUnavailableReason, targetRejection, cardMessage, moveSnapshot, moveMessages } from './activity.js';
 import { createConnection } from './online.js';
 import { computerStrategy } from './computer-strategy.js';
-import { loadPresentation, savePresentation, presentationSnapshot, presentationEvents, pieceVisualIndicators, createSound, showCaptureFeedback, createWalletDisplay } from './presentation.js';
+import { loadPresentation, savePresentation, presentationSnapshot, presentationEvents, resultPresentation, pieceVisualIndicators, createSound, showCaptureFeedback, createWalletDisplay } from './presentation.js';
 import { createDialog } from './dialog.js';
 import { cardArtwork } from './card-art.js';
 
 // Bump when the host/guest messages change so mismatched (e.g. cached) pages are detected.
 const PROTOCOL_VERSION = 2;
 const UI_CONFIG = Object.freeze({ computerDelayMs: 450, computerPurchaseChance: 0.5 });
+const difficultyLabel = difficulty => difficulty === 'randumb' ? 'RanDumb' : `${difficulty[0].toUpperCase()}${difficulty.slice(1)}`;
+const newRecord = () => ({ wins: 0, losses: 0, draws: 0 });
 const $ = id => document.getElementById(id);
 let cards, progress, localProgress, game, piles, computerDifficulty, selectedPiece, selectedCard, inspectedCard, retreatPiece, phase = 'loading', generation = 0, purchaseOffers = [];
 // mode: 'computer' (single player), 'host' (authoritative online player, dark) or 'guest' (mirrors host state, light).
 let mode = 'computer', me = 'dark', gameResult = null, net = null, outbox = [], onlineReady = false, connected = false;
+let onlineStats = { wins: 0, losses: 0, draws: 0 };
 // Online rewards: the host holds { step, offers, shop } for both sides; guests mirror their own view in guestReward.
 let reward = null, guestReward = null;
 let presentation = loadPresentation(localStorage), pendingEvents = [];
@@ -100,6 +103,8 @@ function setAvatar(id, side) {
 
 function startGame() {
   generation++;
+  progress.players = newProgress(cards).players;
+  persist();
   pendingEvents = [];
   $('capture-effects').replaceChildren();
   reward = guestReward = null;
@@ -114,9 +119,9 @@ function startGame() {
   $('rewards').hidden = true;
   showNotice('');
   if (mode === 'host') {
-    addActivity('A new online game started. You play dark.');
-    outbox.push('A new online game started. You play light.');
-  } else addActivity('A new game started. You play dark.');
+    addActivity('A new online match started. You play dark.');
+    outbox.push('A new online match started. You play light.');
+  } else addActivity('A new match started. You play dark.');
   $('instruction').textContent = 'Select a piece to see its legal moves.';
   render();
   broadcast();
@@ -158,13 +163,22 @@ function render() {
   if (!game) return;
   const opponent = foe();
   const myTurn = phase === 'playing' && game.turn === me;
-  $('record').textContent = mode === 'computer' ? `${progress.stats.wins} wins · ${progress.stats.losses} losses · ${progress.stats.draws} draws` : 'Online match';
-  $('turn-label').textContent = phase !== 'playing' ? 'Game over' : game.turn === me ? 'Your turn' : mode === 'computer' ? 'Computer’s turn' : 'Opponent’s turn';
+  const stats = mode === 'computer' ? progress.stats : onlineStats;
+  $('record').textContent = `${mode === 'computer' ? 'Computer run' : 'PvP session'}: ${stats.wins} wins · ${stats.losses} losses · ${stats.draws} draws`;
+  const resultBanner = $('game-result');
+  const result = gameResult && resultPresentation(gameResult, me, mode === 'computer' ? 'The computer' : 'Your opponent');
+  if (resultBanner.textContent !== (result?.text || '')) resultBanner.textContent = result?.text || '';
+  resultBanner.hidden = !result;
+  $('turn-label').textContent = phase !== 'playing' ? 'Match over' : game.turn === me ? 'Your turn' : mode === 'computer' ? 'Computer’s turn' : 'Opponent’s turn';
   $('turn-indicator').textContent = game.continuation && myTurn ? 'Optional jump available' : '';
   $('end-jump').hidden = !myTurn || !game.continuation;
   $('draw').disabled = !myTurn || !!game.continuation;
   $('new-game').disabled = mode !== 'computer' || phase !== 'playing';
+  $('new-run').disabled = mode !== 'computer';
   setText('opponent-name', mode === 'computer' ? 'Computer' : 'Opponent');
+  const matchDifficulty = $('match-difficulty');
+  matchDifficulty.hidden = mode !== 'computer';
+  matchDifficulty.textContent = mode === 'computer' ? `Current match difficulty: ${difficultyLabel(computerDifficulty)}` : '';
   setText('opponent-hand-title', mode === 'computer' ? 'Computer hand' : 'Opponent hand');
   setText('my-side', me === 'dark' ? 'Dark' : 'Light');
   setAvatar('my-avatar', me);
@@ -348,7 +362,7 @@ function selectCard(index) {
 
 // Applies an action for `side`. Only the computer-mode and host instances call this; guests send actions to the host.
 function perform(side, action) {
-  if (phase !== 'playing') throw new Error('The game is over.');
+  if (phase !== 'playing') throw new Error('The match is over.');
   if (game.turn !== side) throw new Error('It is not your turn.');
   const before = presentationSnapshot(game);
   if (action.type === 'card') {
@@ -403,7 +417,7 @@ function playHumanCard(target) {
 }
 
 async function boardClick(row, col) {
-  if (phase !== 'playing') return addActivity('The game is over. Start a new game to play.');
+  if (phase !== 'playing') return addActivity('The match is over. Start a new match to play.');
   if (game.turn !== me) return addActivity("Wait for your turn to move or play a card.");
   const piece = game.pieces.find(item => item.row === row && item.col === col);
   if (selectedCard) {
@@ -477,10 +491,10 @@ function finish(result) {
   syncWallets();
   phase = 'rewards';
   gameResult = result;
-  if (result === 'draw') sound.play('draw');
-  else if (!game.winner) sound.play('win');
+  sound.play(resultPresentation(result, me).sound);
   selectedPiece = selectedCard = inspectedCard = retreatPiece = null;
   if (mode !== 'computer') {
+    recordOnlineResult(result);
     announceOnlineResult();
     if (mode === 'host') beginOnlineRewards(result);
     renderOnlineOver();
@@ -488,7 +502,7 @@ function finish(result) {
   }
   finishGame(progress, cards, result);
   persist();
-  $('instruction').textContent = result === 'draw' ? 'Draw agreed.' : result === 'dark' ? 'You won!' : 'The computer won.';
+  $('instruction').textContent = resultPresentation(result, me, 'The computer').text;
   addActivity($('instruction').textContent);
   if (result !== 'draw') {
     const options = offers(cards);
@@ -501,7 +515,12 @@ function finish(result) {
 }
 
 function resultText(result, side) {
-  return result === 'draw' ? 'Draw agreed.' : result === side ? 'You won!' : 'Your opponent won.';
+  return resultPresentation(result, side).text;
+}
+
+function recordOnlineResult(result) {
+  const key = result === 'draw' ? 'draws' : result === me ? 'wins' : 'losses';
+  onlineStats[key]++;
 }
 
 function announceOnlineResult() {
@@ -596,7 +615,7 @@ function renderOnlineOver() {
   }
   if (view.step !== 'ready' && view.opponentStep === 'ready') {
     const note = document.createElement('p');
-    note.textContent = 'Your opponent is ready for the next game.';
+    note.textContent = 'Your opponent is ready for the next match.';
     panel.append(note);
   }
 }
@@ -656,7 +675,7 @@ function renderPurchases() {
   }
   const next = document.createElement('button');
   next.className = 'button';
-  next.textContent = 'Start next game';
+  next.textContent = 'Start next match';
   next.addEventListener('click', startGame);
   panel.append(heading, container, next);
   render();
@@ -688,7 +707,10 @@ function receiveState({ state, log }) {
     return leaveOnline();
   }
   const before = game && presentationSnapshot(game);
-  if (phase === 'playing' && state.phase !== 'playing' && state.result === 'draw') sound.play('draw');
+  if (phase === 'playing' && state.phase !== 'playing' && state.result) {
+    recordOnlineResult(state.result);
+    sound.play(resultPresentation(state.result, me).sound);
+  }
   game = state.game;
   if (before && phase === 'playing') presentEvents(before, null);
   piles = state.piles;
@@ -762,6 +784,7 @@ function connectionHandlers() {
   return {
     onOpen() {
       connected = true;
+      onlineStats = { wins: 0, losses: 0, draws: 0 };
       if (mode === 'host') {
         setOnlineStatus('Opponent connected. You play dark.');
         startGame();
@@ -773,18 +796,20 @@ function connectionHandlers() {
     },
     onMessage: handleMessage,
     onClose() {
+      connected = false;
+      onlineStats = { wins: 0, losses: 0, draws: 0 };
       if (phase === 'playing') {
         generation++;
         phase = 'rewards';
         selectedPiece = selectedCard = inspectedCard = retreatPiece = null;
         $('instruction').textContent = 'Your opponent disconnected.';
         addActivity('Your opponent disconnected.');
-        render();
       }
-      setOnlineStatus('Opponent disconnected. Leave the online game to play the computer, or host/join again.');
+      render();
+      setOnlineStatus('Opponent disconnected. Leave the online match to play the computer, or host/join again.');
     },
     onError(error) {
-      const text = error?.type === 'peer-unavailable' ? 'No game found with that code.' : `Connection problem: ${error?.message || error}`;
+      const text = error?.type === 'peer-unavailable' ? 'No match found with that code.' : `Connection problem: ${error?.message || error}`;
       setOnlineStatus(text);
       showNotice(text);
       if (mode === 'host' ? !onlineReady : !connected) leaveOnline();
@@ -796,20 +821,23 @@ function enterOnline(newMode) {
   if (mode !== 'computer') leaveOnline(false);
   mode = newMode;
   me = newMode === 'host' ? 'dark' : 'light';
+  onlineStats = { wins: 0, losses: 0, draws: 0 };
+  gameResult = null;
   onlineReady = connected = false;
   outbox = [];
   generation++;
   setOnlineControls(true);
   net = createConnection(connectionHandlers());
-  // Freeze the current game until the connection is established.
+  // Freeze the current match until the connection is established.
   phase = 'rewards';
   progress = newProgress(cards);
   progress.settings = { ...localProgress.settings };
+  render();
 }
 
 async function hostGame() {
   enterOnline('host');
-  setOnlineStatus('Creating game…');
+  setOnlineStatus('Creating match…');
   try {
     await net.host(code => {
       onlineReady = true;
@@ -820,7 +848,7 @@ async function hostGame() {
 
 async function joinGame() {
   const code = $('online-code').value.trim();
-  if (!code) return setOnlineStatus('Enter the host’s game code first.');
+  if (!code) return setOnlineStatus('Enter the host’s match code first.');
   enterOnline('guest');
   setOnlineStatus('Connecting…');
   try { await net.join(code); } catch (error) { connectionHandlers().onError(error); }
@@ -835,9 +863,10 @@ function leaveOnline(restart = true) {
   me = 'dark';
   progress = localProgress;
   outbox = [];
+  onlineStats = { wins: 0, losses: 0, draws: 0 };
   onlineReady = false;
   setOnlineControls(false);
-  setOnlineStatus('Host a game and share the code, or enter a friend’s code to join. The host plays dark. Online games use fresh decks and don’t affect your record.');
+  setOnlineStatus('Host a match and share the code, or enter a friend’s code to join. The host plays dark. Online matches use fresh decks and a separate match record.');
   if (restart) startGame();
 }
 
@@ -848,10 +877,25 @@ function wireOnline() {
   $('online-join').addEventListener('click', joinGame);
   $('online-leave').addEventListener('click', async () => {
     const connection = net;
-    if (phase === 'playing' && !await dialog.confirm({ heading: 'Leave online game?', text: 'Your opponent will be disconnected.', accept: 'Leave game', cancel: 'Stay' })) return;
+    if (phase === 'playing' && !await dialog.confirm({ heading: 'Leave online match?', text: 'Your opponent will be disconnected.', accept: 'Leave match', cancel: 'Stay' })) return;
     if (net !== connection) return;
     leaveOnline();
   });
+}
+
+async function startComputerMatch(newRun = false) {
+  if (mode !== 'computer') return;
+  const currentGeneration = generation;
+  if (phase === 'playing' && !await dialog.confirm({
+    heading: newRun ? 'Start a new run?' : 'Abandon this match?',
+    text: newRun ? 'This abandons the current match and starts a new run with a cleared record.' : 'This counts as a loss and resets both decks and wallets.',
+    accept: newRun ? 'Start new run' : 'Abandon match',
+    cancel: 'Keep playing'
+  })) return;
+  if (mode !== 'computer' || currentGeneration !== generation) return;
+  if (phase === 'playing') { finishGame(progress, cards, 'light'); persist(); addActivity('You abandoned the match.'); }
+  if (newRun) progress.stats = newRecord();
+  startGame();
 }
 
 async function initialize() {
@@ -884,7 +928,7 @@ async function initialize() {
       for (const name of ['mandatoryCapture', 'multiJump']) localProgress.settings[name] = form.elements[name].checked;
       saveProgress(localStorage, localProgress);
       $('settings').hidden = true;
-      showNotice('Settings saved for the next game.');
+      showNotice('Settings saved for the next match.');
     });
     $('settings-toggle').addEventListener('click', () => { $('settings').hidden = !$('settings').hidden; });
     $('debug-toggle').addEventListener('click', () => { $('debug').hidden = !$('debug').hidden; });
@@ -900,19 +944,13 @@ async function initialize() {
       if (phase !== 'playing' || game.turn !== me || !game.continuation) return;
       dispatch({ type: 'endJump' }, () => 'Select a piece to see its legal moves.');
     });
-    $('new-game').addEventListener('click', async () => {
-      if (mode !== 'computer') return;
-      const currentGeneration = generation;
-      if (phase === 'playing' && !await dialog.confirm({ heading: 'Abandon this game?', text: 'This counts as a loss and resets both decks and wallets.', accept: 'Abandon game', cancel: 'Keep playing' })) return;
-      if (mode !== 'computer' || currentGeneration !== generation) return;
-      if (phase === 'playing') { finishGame(progress, cards, 'light'); persist(); addActivity('You abandoned the game.'); }
-      startGame();
-    });
+    $('new-game').addEventListener('click', () => startComputerMatch());
+    $('new-run').addEventListener('click', () => startComputerMatch(true));
     wireOnline();
     startGame();
   } catch (error) {
     showNotice(`Unable to start: ${error.message}`);
-    $('turn-label').textContent = 'Game unavailable';
+    $('turn-label').textContent = 'Match unavailable';
   }
 }
 

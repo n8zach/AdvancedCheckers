@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { parseCards } from '../src/cards.js';
+import { newProgress } from '../src/progression.js';
 
 class Element {
   constructor(id = '') {
@@ -26,7 +28,7 @@ class Element {
   click() { if (!this.disabled) this.listeners.click?.(); }
 }
 
-const ids = ['activity-log', 'notice', 'rewards', 'record', 'turn-label', 'turn-indicator', 'end-jump', 'draw', 'new-game', 'board', 'capture-effects',
+const ids = ['activity-log', 'notice', 'rewards', 'record', 'game-result', 'match-difficulty', 'turn-label', 'turn-indicator', 'end-jump', 'draw', 'new-game', 'new-run', 'board', 'capture-effects',
   'human-info', 'computer-info', 'human-deck', 'computer-deck', 'human-hand', 'computer-hand', 'debug-output', 'instruction',
   'settings-form', 'settings-toggle', 'debug-toggle', 'settings', 'debug', 'online', 'online-toggle', 'online-host', 'online-join',
   'online-code', 'online-leave', 'online-status', 'opponent-name', 'my-side', 'my-avatar', 'opponent-avatar', 'opponent-hand-title',
@@ -41,16 +43,37 @@ function makeDocument() {
 
 test('computer strategy executes through the shared action flow', async () => {
   const csv = await readFile(new URL('../data/cards.csv', import.meta.url), 'utf8');
+  const cards = parseCards(csv);
+  const initialProgress = newProgress(cards);
+  initialProgress.stats = { wins: 4, losses: 3, draws: 2 };
+  delete initialProgress.runStatsVersion;
+  initialProgress.players.dark.deck.push(cards.find(card => card.level !== 'intro').name);
+  initialProgress.players.dark.wallet = 8;
+  initialProgress.players.light.wallet = 5;
+  let savedProgress;
   const doc = makeDocument();
   const timers = [];
   const originals = { document: globalThis.document, fetch: globalThis.fetch, localStorage: globalThis.localStorage, setTimeout: globalThis.setTimeout };
   globalThis.document = doc;
   globalThis.fetch = async () => ({ ok: true, text: async () => csv });
-  globalThis.localStorage = { getItem: () => null, setItem() {} };
+  globalThis.localStorage = {
+    getItem: key => key === 'advanced-checkers-v1' ? JSON.stringify(initialProgress) : null,
+    setItem(key, value) { if (key === 'advanced-checkers-v1') savedProgress = JSON.parse(value); }
+  };
   globalThis.setTimeout = callback => { timers.push(callback); return timers.length; };
   try {
     await import('../src/app.js?computer-integration');
     for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+    assert.equal(doc.elements.record.textContent, 'Computer run: 0 wins · 0 losses · 0 draws');
+    assert.equal(doc.elements['match-difficulty'].textContent, 'Current match difficulty: Medium');
+    assert.deepEqual(savedProgress.stats, { wins: 0, losses: 0, draws: 0 });
+    assert.deepEqual(savedProgress.players.dark.deck, newProgress(cards).players.dark.deck);
+    assert.equal(savedProgress.players.dark.wallet, 0);
+    assert.equal(savedProgress.players.light.wallet, 0);
+    const form = doc.elements['settings-form'];
+    form.elements.computerDifficulty.value = 'expert';
+    form.listeners.submit({ preventDefault() {} });
+    assert.equal(doc.elements['match-difficulty'].textContent, 'Current match difficulty: Medium');
     const square = (row, col) => doc.elements.board.children[(7 - row) * 8 + 7 - col];
     square(2, 1).click();
     square(3, 0).click();
@@ -59,6 +82,27 @@ test('computer strategy executes through the shared action flow', async () => {
     assert.equal(doc.elements['turn-label'].textContent, 'Your turn');
     assert.ok(doc.elements['activity-log'].children.some(entry => entry.textContent.startsWith('Computer moved')));
     assert.ok(!doc.elements['notice'].textContent.includes('Computer turn failed'));
+    assert.equal(doc.elements.record.textContent, 'Computer run: 0 wins · 0 losses · 0 draws');
+    doc.elements.draw.click();
+    assert.equal(doc.elements.record.textContent, 'Computer run: 0 wins · 0 losses · 1 draws');
+    assert.equal(doc.elements['game-result'].textContent, 'Match drawn.');
+    assert.equal(doc.elements['game-result'].hidden, false);
+    doc.elements.rewards.children.at(-1).click();
+    assert.equal(doc.elements.record.textContent, 'Computer run: 0 wins · 0 losses · 1 draws');
+    assert.equal(doc.elements['game-result'].hidden, true);
+    assert.equal(doc.elements['match-difficulty'].textContent, 'Current match difficulty: Expert');
+    assert.deepEqual(savedProgress.stats, { wins: 0, losses: 0, draws: 1 });
+    assert.deepEqual(savedProgress.players.dark.deck, newProgress(cards).players.dark.deck);
+    assert.equal(savedProgress.players.dark.wallet, 0);
+    assert.equal(savedProgress.players.light.wallet, 0);
+    doc.elements.draw.click();
+    assert.equal(doc.elements.record.textContent, 'Computer run: 0 wins · 0 losses · 2 draws');
+    doc.elements['new-run'].click();
+    assert.equal(doc.elements.record.textContent, 'Computer run: 0 wins · 0 losses · 0 draws');
+    assert.deepEqual(savedProgress.stats, { wins: 0, losses: 0, draws: 0 });
+    assert.equal(savedProgress.runStatsVersion, 1);
+    assert.deepEqual(savedProgress.players.dark.deck, newProgress(cards).players.dark.deck);
+    assert.equal(savedProgress.players.dark.wallet, 0);
   } finally {
     Object.assign(globalThis, originals);
   }
@@ -69,6 +113,7 @@ test('host and guest play a synchronized online game with hidden hands', async (
   const hostDoc = makeDocument();
   const guestDoc = makeDocument();
   const registry = new Map();
+  const savedKeys = [];
   // Runs `fn` with the given document installed, so each app instance sees its own DOM.
   const within = (doc, fn) => {
     const previous = globalThis.document;
@@ -89,8 +134,16 @@ test('host and guest play a synchronized online game with hidden hands', async (
       const make = (peer, handlers = {}) => ({
         open: true,
         on(name, callback) { handlers[name] = callback; },
-        send(data) { setImmediate(() => within(this.remote.doc, () => this.remote.handlers.data?.(JSON.parse(JSON.stringify(data))))); },
-        close() {},
+        send(data) {
+          const deliver = () => within(this.remote.doc, () => this.remote.handlers.data?.(JSON.parse(JSON.stringify(data))));
+          setImmediate(deliver);
+          if (data.type === 'state' && data.state.result) setImmediate(deliver);
+        },
+        close() {
+          this.open = false;
+          this.remote.open = false;
+          setImmediate(() => within(this.remote.doc, () => this.remote.handlers.close?.()));
+        },
         handlers, doc: peer.doc
       });
       const toHost = make(this);
@@ -107,7 +160,7 @@ test('host and guest play a synchronized online game with hidden hands', async (
   let saved;
   globalThis.localStorage = {
     getItem: key => key === 'advanced-checkers-presentation-v1' ? JSON.stringify({ skin: 'pixel', sound: false, motion: true }) : null,
-    setItem(_key, value) { saved = JSON.parse(value); }
+    setItem(key, value) { savedKeys.push(key); saved = JSON.parse(value); }
   };
   globalThis.setTimeout = () => 0;
   globalThis.Peer = FakePeer;
@@ -135,6 +188,11 @@ test('host and guest play a synchronized online game with hidden hands', async (
     const text = doc => doc.elements['turn-label'].textContent;
     assert.equal(text(hostDoc), 'Your turn');
     assert.equal(text(guestDoc), 'Opponent’s turn');
+    for (const doc of [hostDoc, guestDoc]) {
+      assert.equal(doc.elements.record.textContent, 'PvP session: 0 wins · 0 losses · 0 draws');
+      assert.equal(doc.elements['match-difficulty'].hidden, true);
+      assert.equal(doc.elements['game-result'].hidden, true);
+    }
     assert.equal(guestDoc.elements['my-side'].textContent, 'Light');
     assert.ok(guestDoc.elements['human-hand'].children.every(child => child.children.length === 3));
     assert.ok(guestDoc.elements['computer-hand'].children.every(child => child.textContent === 'Hidden card'));
@@ -201,6 +259,13 @@ test('host and guest play a synchronized online game with hidden hands', async (
       assert.equal(doc.elements.rewards.hidden, false);
       assert.equal(doc.elements.rewards.children[1].textContent, 'Choose one free card');
     }
+    const winner = JSON.parse(hostDoc.elements['debug-output'].textContent).game.winner;
+    const sessionRecord = (side, draws = 0) => `PvP session: ${Number(winner === side)} wins · ${Number(winner !== side)} losses · ${draws} draws`;
+    for (const [doc, side] of [[hostDoc, 'dark'], [guestDoc, 'light']]) {
+      assert.equal(doc.elements.record.textContent, sessionRecord(side));
+      assert.equal(doc.elements['game-result'].textContent, winner === side ? 'You won!' : 'Your opponent won.');
+      assert.equal(doc.elements['game-result'].hidden, false);
+    }
     const pick = doc => doc.elements.rewards.children[2].children[0];
     globalThis.document = guestDoc;
     pick(guestDoc).click();
@@ -218,19 +283,24 @@ test('host and guest play a synchronized online game with hidden hands', async (
     await settle();
     assert.equal(hostDoc.elements.rewards.hidden, true);
     assert.equal(guestDoc.elements.rewards.hidden, true);
+    assert.equal(hostDoc.elements['game-result'].hidden, true);
+    assert.equal(guestDoc.elements['game-result'].hidden, true);
+    for (const [doc, side] of [[hostDoc, 'dark'], [guestDoc, 'light']]) assert.equal(doc.elements.record.textContent, sessionRecord(side));
 
-    // A draw skips the free pick; both players shop, then the next game starts once both are done.
+    // A draw skips the free pick; both players shop, then the next match starts once both are done.
     within(hostDoc, () => hostDoc.elements.draw.click());
     await settle();
     for (const doc of [hostDoc, guestDoc]) {
-      assert.equal(text(doc), 'Game over');
+      assert.equal(text(doc), 'Match over');
       assert.equal(doc.elements.rewards.hidden, false);
       assert.match(doc.elements.rewards.children[1].textContent, /^Purchase offers/);
+      assert.equal(doc.elements.record.textContent, sessionRecord(doc === hostDoc ? 'dark' : 'light', 1));
+      assert.equal(doc.elements['game-result'].textContent, 'Match drawn.');
     }
     within(hostDoc, () => hostDoc.elements.rewards.children[3].click());
     await settle();
-    assert.equal(text(hostDoc), 'Game over');
-    assert.match(guestDoc.elements.rewards.children.at(-1).textContent, /ready for the next game/);
+    assert.equal(text(hostDoc), 'Match over');
+    assert.match(guestDoc.elements.rewards.children.at(-1).textContent, /ready for the next match/);
     globalThis.document = guestDoc;
     guestDoc.elements.rewards.children[3].click();
     await settle();
@@ -240,9 +310,19 @@ test('host and guest play a synchronized online game with hidden hands', async (
       assert.ok(['Your turn', 'Opponent’s turn'].includes(text(doc)));
     }
     assert.equal(text(hostDoc), 'Your turn');
+    for (const [doc, side] of [[hostDoc, 'dark'], [guestDoc, 'light']]) assert.equal(doc.elements.record.textContent, sessionRecord(side, 1));
+    const expectedDeck = newProgress(parseCards(csv)).players.dark.deck;
+    const hostProgress = JSON.parse(hostDoc.elements['debug-output'].textContent).progress;
+    assert.deepEqual(hostProgress.players.dark.deck, expectedDeck);
+    assert.deepEqual(hostProgress.players.light.deck, expectedDeck);
+    assert.equal(hostProgress.players.dark.wallet, 0);
+    assert.equal(hostProgress.players.light.wallet, 0);
     within(hostDoc, () => hostDoc.elements['online-leave'].click());
     await settle();
     assert.equal(JSON.parse(hostDoc.elements['debug-output'].textContent).progress.settings.computerDifficulty, 'expert');
+    assert.equal(hostDoc.elements.record.textContent, 'Computer run: 0 wins · 0 losses · 0 draws');
+    assert.equal(guestDoc.elements.record.textContent, 'PvP session: 0 wins · 0 losses · 0 draws');
+    assert.ok(savedKeys.every(key => ['advanced-checkers-v1', 'advanced-checkers-presentation-v1'].includes(key)));
   } finally {
     Object.assign(globalThis, originals);
   }

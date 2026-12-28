@@ -10,23 +10,23 @@
 <body>
   <header class="topbar">
     <div><p class="eyebrow">A CHECKERS ROGUELIKE</p><h1>Advanced <span>Checkers</span></h1></div>
-    <div class="top-actions"><span id="record" class="record"></span><button id="sound-toggle" class="button subtle" type="button" aria-pressed="true">Sound on</button><button id="online-toggle" class="button subtle" type="button">Play online</button><button id="settings-toggle" class="button subtle" type="button">Settings</button><button id="debug-toggle" class="button subtle" type="button">Debug</button></div>
+    <div class="top-actions"><button id="sound-toggle" class="button subtle" type="button" aria-pressed="true">Sound on</button><button id="online-toggle" class="button subtle" type="button">Play online</button><button id="settings-toggle" class="button subtle" type="button">Settings</button><button id="debug-toggle" class="button subtle" type="button">Debug</button></div>
   </header>
   <main>
     <div id="notice" class="notice" role="status" hidden></div>
     <section id="online" class="online panel" hidden>
       <h2>Play online</h2>
-      <p id="online-status">Host a game and share the code, or enter a friend’s code to join. The host plays dark. Online games use fresh decks and don’t affect your record.</p>
+      <p id="online-status">Host a match and share the code, or enter a friend’s code to join. The host plays dark. Online matches use fresh decks and a separate match record.</p>
       <div class="online-controls">
-        <button id="online-host" class="button" type="button">Host game</button>
-        <input id="online-code" type="text" maxlength="5" placeholder="Code" aria-label="Game code" autocomplete="off">
-        <button id="online-join" class="button" type="button">Join game</button>
-        <button id="online-leave" class="button subtle" type="button" hidden>Leave online game</button>
+        <button id="online-host" class="button" type="button">Host match</button>
+        <input id="online-code" type="text" maxlength="5" placeholder="Code" aria-label="Match code" autocomplete="off">
+        <button id="online-join" class="button" type="button">Join match</button>
+        <button id="online-leave" class="button subtle" type="button" hidden>Leave online match</button>
       </div>
     </section>
     <section id="settings" class="settings panel" hidden>
-      <h2>Game settings</h2>
-      <p>Game rules apply to the next game. Appearance and accessibility settings apply immediately and stay on this device.</p>
+      <h2>Match settings</h2>
+      <p>Match rules apply to the next match. Appearance and accessibility settings apply immediately and stay on this device.</p>
       <form id="settings-form">
         <label>Skin <select name="skin"><option value="classic">Classic</option><option value="pixel">Pixel meadow</option></select></label>
         <label><input name="sound" type="checkbox"> Sound effects</label>
@@ -40,17 +40,18 @@
     </section>
     <div class="game-layout">
       <aside class="side-panel panel">
-        <div class="player-title"><div><p id="opponent-eyebrow" class="eyebrow">YOUR OPPONENT</p><h2 id="opponent-name">Computer</h2></div><span id="opponent-avatar" class="avatar light-piece"></span></div>
+        <div class="player-title"><div><p id="opponent-eyebrow" class="eyebrow">YOUR OPPONENT</p><h2 id="opponent-name">Computer</h2><p id="match-difficulty" class="match-difficulty" hidden></p></div><span id="opponent-avatar" class="avatar light-piece"></span></div>
         <div id="computer-info" class="player-info"></div>
         <div class="divider"></div>
         <h3 id="opponent-hand-title">Computer hand</h3><div id="computer-hand" class="cards"></div>
         <div class="side-bottom"><span id="computer-deck"></span></div>
       </aside>
       <section class="board-area">
-        <div class="board-heading"><div><p class="eyebrow">THE BOARD</p><h2 id="turn-label">Preparing game</h2></div><div id="turn-indicator" class="turn-indicator"></div></div>
-        <div class="board-frame"><div id="board" class="board" aria-label="Checkers board"></div><div id="capture-effects" class="capture-effects" aria-hidden="true"></div></div>
+        <p id="record" class="record"></p>
+        <div class="board-heading"><div><p class="eyebrow">THE BOARD</p><h2 id="turn-label">Preparing match</h2></div><div id="turn-indicator" class="turn-indicator"></div></div>
+        <div class="board-frame"><div id="board" class="board" aria-label="Checkers board"></div><div id="capture-effects" class="capture-effects" aria-hidden="true"></div><div class="result-overlay" role="status" aria-live="polite" aria-atomic="true"><div id="game-result" class="game-result" hidden></div></div></div>
         <p id="instruction" class="instruction">Select a piece to see its legal moves.</p>
-        <div class="board-actions"><button id="end-jump" class="button" type="button" hidden>End turn</button><button id="draw" class="button subtle" type="button">Offer draw</button><button id="new-game" class="button subtle" type="button">New game</button></div>
+        <div class="board-actions"><button id="end-jump" class="button" type="button" hidden>End turn</button><button id="draw" class="button subtle" type="button">Offer draw</button><button id="new-game" class="button subtle" type="button">New match</button><button id="new-run" class="button subtle" type="button">New run</button></div>
       </section>
       <div class="human-column">
         <aside class="side-panel panel">
@@ -62,13 +63,13 @@
           <div class="side-bottom"><span id="human-deck"></span></div>
         </aside>
         <section class="panel activity-panel" aria-labelledby="activity-heading">
-          <h2 id="activity-heading">Game activity</h2>
+          <h2 id="activity-heading">Match activity</h2>
           <div id="activity-log" class="activity-log" role="log" aria-live="polite" aria-relevant="additions" tabindex="0"></div>
         </section>
       </div>
     </div>
     <section id="rewards" class="panel rewards" hidden></section>
-    <section id="debug" class="panel debug" hidden><h2>Game debug</h2><pre id="debug-output"></pre></section>
+    <section id="debug" class="panel debug" hidden><h2>Run debug</h2><pre id="debug-output"></pre></section>
   </main>
   <dialog id="decision-dialog" aria-labelledby="dialog-title" aria-describedby="dialog-message">
     <h2 id="dialog-title" data-dialog-title></h2>

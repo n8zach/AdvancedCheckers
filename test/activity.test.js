@@ -35,27 +35,43 @@ for (const deck of [['add armor', 'add armor'], ['insta-king', 'add armor']]) {
       querySelector() { return new Element(); }
       click() { if (!this.disabled) this.listeners.click?.(); }
     }
-    const ids = ['activity-log', 'notice', 'rewards', 'record', 'turn-label', 'turn-indicator', 'end-jump',
-      'draw', 'new-game', 'board', 'capture-effects', 'human-info', 'computer-info', 'human-deck', 'computer-deck',
+    const ids = ['activity-log', 'notice', 'rewards', 'record', 'game-result', 'match-difficulty', 'turn-label', 'turn-indicator', 'end-jump',
+      'draw', 'new-game', 'new-run', 'board', 'capture-effects', 'human-info', 'computer-info', 'human-deck', 'computer-deck',
       'human-hand', 'computer-hand', 'debug-output', 'instruction', 'settings-form', 'settings-toggle',
       'debug-toggle', 'settings', 'debug', 'decision-dialog', 'sound-toggle', 'selected-card-detail'];
     const elements = Object.fromEntries(ids.map(id => [id, new Element()]));
     elements['settings-form'].elements = Object.fromEntries(['mandatoryCapture', 'multiJump', 'size', 'computerDifficulty', 'skin', 'sound', 'motion'].map(name => [name, new Element()]));
     const csv = await readFile(new URL('../data/cards.csv', import.meta.url), 'utf8');
+    const testCsv = csv.split('\n').map(line => {
+      if (line.startsWith('intro,add armor ')) return line.replace(',2,2,3,15,', ',2,0,3,15,');
+      if (line.startsWith('intro,Insta-king ')) return line.replace(',3,3,1,12,', ',3,0,1,12,');
+      return line;
+    }).join('\n');
     const saved = {
       settings: { size: 8, mandatoryCapture: false, multiJump: true, computerMayOfferDraw: false, computerDifficulty: 'randumb' },
       stats: { wins: 0, losses: 0, draws: 0 },
       players: { dark: { deck, wallet: 10, bankerPurchases: 0 }, light: { deck: ['nudge'], wallet: 0, bankerPurchases: 0 } }
     };
     const originals = { document: globalThis.document, fetch: globalThis.fetch, localStorage: globalThis.localStorage };
+    const originalRandom = Math.random;
+    let randomState = deck[0] === 'insta-king' ? 8 : 28;
     globalThis.document = { documentElement: { dataset: {} }, addEventListener() {}, getElementById: id => elements[id], createElement: () => new Element() };
-    globalThis.fetch = async () => ({ ok: true, text: async () => csv });
+    globalThis.fetch = async () => ({ ok: true, text: async () => testCsv });
     globalThis.localStorage = { getItem: key => key === 'advanced-checkers-v1' ? JSON.stringify(saved) : null, setItem() {} };
+    Math.random = () => {
+      randomState = (1664525 * randomState + 1013904223) >>> 0;
+      return randomState / 4294967296;
+    };
     try {
       await import(`../src/app.js?indicators=${deck.join('-')}`);
       await new Promise(resolve => setImmediate(resolve));
       const square = () => elements.board.children[7 * 8 + 6];
-      for (let i = 0; i < 2; i++) { elements['human-hand'].children[0].click(); square().click(); }
+      for (const name of deck) {
+        const card = elements['human-hand'].children.find(item => item.children[1].textContent.toLowerCase().startsWith(`${name} ·`));
+        assert.ok(card, `${name} is in the fresh match hand`);
+        card.click();
+        square().click();
+      }
       const token = square().children[0];
       assert.deepEqual([...token.classList.values].filter(name => name.startsWith('power-')), []);
       const icons = token.children.find(child => child.className === 'power-icons');
@@ -67,7 +83,7 @@ for (const deck of [['add armor', 'add armor'], ['insta-king', 'add armor']]) {
         assert.equal(icons.children[0].children[0].src, 'data/power-icons/king.svg');
         assert.equal(token.children[0].className, 'classic-crown');
       }
-    } finally { Object.assign(globalThis, originals); }
+    } finally { Object.assign(globalThis, originals); Math.random = originalRandom; }
   });
 }
 
@@ -113,8 +129,8 @@ for (const size of [6, 8]) test(`${size}x${size} board places dark below light a
     querySelector() { return new Element(); }
     click() { if (!this.disabled) this.listeners.click?.(); }
   }
-  const ids = ['activity-log', 'notice', 'rewards', 'record', 'turn-label', 'turn-indicator', 'end-jump',
-    'draw', 'new-game', 'board', 'capture-effects', 'human-info', 'computer-info', 'human-deck', 'computer-deck',
+  const ids = ['activity-log', 'notice', 'rewards', 'record', 'game-result', 'match-difficulty', 'turn-label', 'turn-indicator', 'end-jump',
+    'draw', 'new-game', 'new-run', 'board', 'capture-effects', 'human-info', 'computer-info', 'human-deck', 'computer-deck',
     'human-hand', 'computer-hand', 'debug-output', 'instruction', 'settings-form', 'settings-toggle',
     'debug-toggle', 'settings', 'debug', 'decision-dialog', 'sound-toggle', 'selected-card-detail'];
   const elements = Object.fromEntries(ids.map(id => [id, new Element(id)]));
@@ -132,11 +148,17 @@ for (const size of [6, 8]) test(`${size}x${size} board places dark below light a
   const originalRandom = Math.random;
   const timers = [];
   globalThis.document = { documentElement: { dataset: {} }, addEventListener() {}, getElementById: id => elements[id], createElement: () => new Element() };
-  globalThis.fetch = async () => ({ ok: true, text: async () => csv });
+  const testCsv = csv.split('\n').map(line => line.startsWith('intro,nudge,') ? line.replace(',1,1,2,12,', ',1,0,2,12,') : line).join('\n');
+  globalThis.fetch = async () => ({ ok: true, text: async () => testCsv });
   globalThis.localStorage = { getItem: () => JSON.stringify(saved), setItem() {} };
   globalThis.setTimeout = callback => { timers.push(callback); };
   let randomCalls = 0;
-  Math.random = () => { randomCalls++; return 0; };
+  let randomState = 24;
+  Math.random = () => {
+    randomCalls++;
+    randomState = (1664525 * randomState + 1013904223) >>> 0;
+    return randomState / 4294967296;
+  };
   try {
     await import(`../src/app.js?board-size=${size}`);
     await new Promise(resolve => setImmediate(resolve));
@@ -168,7 +190,7 @@ for (const size of [6, 8]) test(`${size}x${size} board places dark below light a
     clickCard();
     clickSquare(0, 1);
     const state = JSON.parse(elements['debug-output'].textContent);
-    assert.equal(state.game.players.dark.wallet, 9);
+    assert.equal(state.game.players.dark.wallet, 0);
     assert.equal(state.game.pieces.find(piece => piece.row === 0 && piece.col === 1).powers.nudge, true);
     const powered = square(0, 1);
     assert.match(powered.attributes['aria-label'], /powers: Nudge/);

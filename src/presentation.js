@@ -89,8 +89,13 @@ export function presentationEvents(before, after, action = null) {
     if (after.players[side].wallet > before.players[side].wallet) events.push({ type: 'walletGain', side });
   }
   if (before.turn !== after.turn) events.push({ type: 'turn' });
-  if (!before.winner && after.winner) events.push({ type: 'win' });
   return events;
+}
+
+export function resultPresentation(result, side, opponent = 'Your opponent') {
+  if (result === 'draw') return { text: 'Match drawn.', sound: 'draw' };
+  if (result === side) return { text: 'You won!', sound: 'win' };
+  return { text: `${opponent} won.`, sound: 'loss' };
 }
 
 export function showCaptureFeedback(layer, event, size, viewer, schedule = setTimeout) {
@@ -145,7 +150,7 @@ const NOTES = {
   move: [330, 440], powerMove: [330, 550, 660], capture: [180, 110], coin: [988, 1319, 1976],
   power: [440, 660, 880], revive: [330, 440, 660], king: [523, 659, 784, 1047],
   armorGain: [440, 660], armorLoss: [250, 140], turn: [440], win: [523, 659, 784, 1047],
-  draw: [440, 392], select: [520], purchase: [660, 880]
+  loss: [392, 330, 262], draw: [440, 392], select: [520], purchase: [660, 880]
 };
 
 export function createSound(getEnabled) {
