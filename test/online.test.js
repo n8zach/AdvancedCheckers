@@ -254,19 +254,22 @@ test('reloading preserves card effects, pending draws and an interrupted jump', 
 test('Revival buttons and board markers use the same piece number and destination', async () => {
   const csv = await readFile(new URL('../data/cards.csv', import.meta.url), 'utf8');
   const cards = parseCards(csv);
-  for (const [scenario, captured, labels] of [
-    ['distinct', [['dark-5', 1], ['dark-9', 6]], ['5', '9']],
-    ['brainwashed', [['dark-5', 1], ['light-5', 1]], ['dark-5', 'light-5']]
+  for (const [scenario, captured, blockers, labels] of [
+    ['distinct', ['dark-5', 'dark-9'], [], ['5', '9']],
+    ['brainwashed', ['dark-5', 'light-5'], [], ['dark-5', 'light-5']],
+    ['one-blocked', ['dark-5', 'dark-9'], [['dark-1', 'dark-5']], ['9']],
+    ['all-blocked', ['dark-5', 'dark-9'], [['dark-1', 'dark-5'], ['dark-4', 'dark-9']], []]
   ]) {
     const progress = newProgress(cards);
     progress.players.dark.wallet = 5;
     const game = createGame(progress.settings);
     game.players.dark.wallet = 5;
-    game.pieces = game.pieces.filter(piece => !captured.some(([id]) => id === piece.id));
-    for (const [id, col] of [['dark-1', 0], ['dark-4', 6]]) {
-      Object.assign(game.pieces.find(piece => piece.id === id), { row: 3, col });
+    const starts = Object.fromEntries(game.pieces.map(piece => [piece.id, { row: piece.row, col: piece.col }]));
+    game.pieces = game.pieces.filter(piece => !captured.includes(piece.id));
+    for (const [id, blocked] of blockers) {
+      Object.assign(game.pieces.find(piece => piece.id === id), starts[blocked]);
     }
-    game.captured = captured.map(([id, col]) => ({ id, side: 'dark', row: 4, col, king: false, powers: {} }));
+    game.captured = captured.map(id => ({ id, side: 'dark', row: 4, col: 3, king: false, powers: {} }));
     const piles = startHands(progress);
     piles.dark = { draw: [], hand: ['revival'], discard: [], pendingDraws: 0 };
     progress.matchInProgress = true;
@@ -281,22 +284,31 @@ test('Revival buttons and board markers use the same piece number and destinatio
       await import(`../src/app.js?revival-numbered-options-${scenario}`);
       for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
       const destinations = game.captured.map(piece => getRevivalDestination(game, 'dark', piece.id));
-      if (scenario === 'distinct') assert.notDeepEqual(destinations[0], destinations[1]);
-      else assert.deepEqual(destinations[0], destinations[1]);
-      doc.elements['human-hand'].children.find(child => child.className === 'card').click();
+      assert.deepEqual(destinations, captured.map(id => starts[id]));
+      const card = doc.elements['human-hand'].children.find(child => child.className === 'card');
+      if (!labels.length) {
+        assert.equal(card.attributes['aria-disabled'], 'true');
+        assert.equal(card.title, 'All original revival squares are occupied.');
+      }
+      card.click();
       const options = doc.elements['human-hand'].children.filter(child => child.className.includes('button'));
       assert.deepEqual(options.map(option => option.textContent), labels.map(label => `Revive ${label}`));
       const square = destination => doc.elements.board.children[(7 - destination.row) * 8 + 7 - destination.col];
-      for (const destination of destinations) {
+      for (const [index, destination] of destinations.entries()) {
         const marker = square(destination).children.find(child => child.className === 'revival-marker');
-        const expected = labels.filter((_, other) => destinations[other].row === destination.row && destinations[other].col === destination.col).join(', ');
-        assert.equal(marker.textContent, expected);
-        assert.match(square(destination).attributes['aria-label'], new RegExp(`Revival options ${expected}`));
+        if (blockers.some(([, id]) => id === captured[index])) {
+          assert.equal(marker, undefined);
+        } else {
+          const label = scenario === 'brainwashed' ? captured[index] : captured[index].split('-')[1];
+          assert.equal(marker.textContent, label);
+          assert.match(square(destination).attributes['aria-label'], new RegExp(`Revival options ${label}`));
+        }
       }
-      options[1].click();
+      if (!options.length) continue;
+      options.at(-1).click();
       const restoredGame = JSON.parse(doc.elements['debug-output'].textContent).game;
       assert.deepEqual(
-        { row: restoredGame.pieces.find(piece => piece.id === captured[1][0]).row, col: restoredGame.pieces.find(piece => piece.id === captured[1][0]).col },
+        { row: restoredGame.pieces.find(piece => piece.id === captured[1]).row, col: restoredGame.pieces.find(piece => piece.id === captured[1]).col },
         destinations[1]
       );
     } finally {

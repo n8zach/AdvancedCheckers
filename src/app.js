@@ -11,7 +11,7 @@ import { createDialog } from './dialog.js';
 import { cardArtwork } from './card-art.js';
 
 // Bump when the host/guest messages change so mismatched (e.g. cached) pages are detected.
-const PROTOCOL_VERSION = 2;
+const PROTOCOL_VERSION = 3;
 const UI_CONFIG = Object.freeze({ computerDelayMs: 450, computerPurchaseChance: 0.5 });
 const difficultyLabel = difficulty => difficulty === 'randumb' ? 'RanDumb' : `${difficulty[0].toUpperCase()}${difficulty.slice(1)}`;
 const newRecord = () => ({ wins: 0, losses: 0, draws: 0 });
@@ -357,9 +357,8 @@ function render() {
     for (const target of validTargets) {
       const button = document.createElement('button');
       button.className = 'button subtle';
-      const targetName = selectedCard.name === 'revival'
-        ? revivalOptions.find(option => option.pieceId === target.pieceId).number
-        : target.pieceId;
+      const revivalOption = revivalOptions.find(option => option.pieceId === target.pieceId);
+      const targetName = revivalOption?.number ?? target.pieceId;
       button.textContent = cardDefinition(selectedCard.name).targetLabel?.(targetName) || `Select ${targetName}`;
       button.addEventListener('click', () => playHumanCard(target));
       container.append(button);
