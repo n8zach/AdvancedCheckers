@@ -10,6 +10,16 @@ export const DIFFICULTIES = Object.freeze({
 });
 export const DIFFICULTY_NAMES = Object.freeze(['randumb', ...Object.keys(DIFFICULTIES)]);
 
+export function levelLimits(level) {
+  if (!Number.isSafeInteger(level) || level < 1) throw new Error('Invalid computer difficulty level');
+  const step = Math.min(level - 1, 19);
+  return {
+    depth: 1 + Math.floor(6 * step / 19),
+    timeMs: 20 + Math.floor(480 * step / 19),
+    nodes: 100 + Math.floor(19900 * step / 19)
+  };
+}
+
 const other = side => side === 'dark' ? 'light' : 'dark';
 const clone = value => structuredClone(value);
 const clock = () => performance.now();
@@ -176,6 +186,7 @@ export function randomStrategy({ game, hand, cardByName, random = Math.random })
 }
 
 export function computerStrategy(options) {
+  if (options.level !== undefined) return searchStrategy({ ...options, limits: levelLimits(options.level) });
   const difficulty = options.difficulty ?? 'medium';
   if (!DIFFICULTY_NAMES.includes(difficulty)) throw new Error('Invalid computer difficulty');
   return difficulty === 'randumb' ? randomStrategy(options) : searchStrategy({ ...options, difficulty });

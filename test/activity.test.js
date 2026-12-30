@@ -40,7 +40,7 @@ for (const deck of [['add armor', 'add armor'], ['insta-king', 'add armor']]) {
       'human-hand', 'computer-hand', 'debug-output', 'instruction', 'settings-form', 'settings-toggle',
       'debug-toggle', 'settings', 'debug', 'decision-dialog', 'sound-toggle', 'selected-card-detail'];
     const elements = Object.fromEntries(ids.map(id => [id, new Element()]));
-    elements['settings-form'].elements = Object.fromEntries(['mandatoryCapture', 'multiJump', 'size', 'computerDifficulty', 'skin', 'sound', 'motion'].map(name => [name, new Element()]));
+    elements['settings-form'].elements = Object.fromEntries(['mandatoryCapture', 'multiJump', 'size', 'computerDifficulty', 'autoAdvanceDifficulty', 'skin', 'sound', 'motion'].map(name => [name, new Element()]));
     const csv = await readFile(new URL('../data/cards.csv', import.meta.url), 'utf8');
     const testCsv = csv.split('\n').map(line => {
       if (line.startsWith('intro,add armor ')) return line.replace(',2,2,3,15,', ',2,0,3,15,');
@@ -134,7 +134,7 @@ for (const size of [6, 8]) test(`${size}x${size} board places dark below light a
     'human-hand', 'computer-hand', 'debug-output', 'instruction', 'settings-form', 'settings-toggle',
     'debug-toggle', 'settings', 'debug', 'decision-dialog', 'sound-toggle', 'selected-card-detail'];
   const elements = Object.fromEntries(ids.map(id => [id, new Element(id)]));
-  elements['settings-form'].elements = Object.fromEntries(['mandatoryCapture', 'multiJump', 'size', 'computerDifficulty', 'skin', 'sound', 'motion'].map(name => [name, new Element()]));
+  elements['settings-form'].elements = Object.fromEntries(['mandatoryCapture', 'multiJump', 'size', 'computerDifficulty', 'autoAdvanceDifficulty', 'skin', 'sound', 'motion'].map(name => [name, new Element()]));
   const csv = await readFile(new URL('../data/cards.csv', import.meta.url), 'utf8');
   const saved = {
     settings: { size, mandatoryCapture: false, multiJump: true, computerMayOfferDraw: false, computerDifficulty: size === 6 ? 'randumb' : 'normal' },
