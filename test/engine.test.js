@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createGame, getLegalMoves, applyMove, applyPower, endContinuation, revive } from '../src/engine.js';
+import { createGame, getLegalMoves, applyMove, applyPower, endContinuation, getRevivalDestination, revive } from '../src/engine.js';
 
 const man = (id, side, row, col, powers = {}, king = false) =>
   ({ id, side, row, col, king, powers });
@@ -224,43 +224,50 @@ test('brainwashing retains powers and subsequent capture uses current side', () 
   assert.equal(g.players.light.wallet, 1);
 });
 
-test('revival resets piece, searches closest row, and charges opponent with floor', () => {
-  const g = position([man('d', 'dark', 0, 1), man('d2', 'dark', 0, 3),
-    man('d3', 'dark', 0, 5), man('d4', 'dark', 0, 7), man('l', 'light', 7, 0)]);
-  g.captured.push(man('lost', 'dark', 4, 5, { nudge: true }, true));
+test('revival resets the piece at its original square and charges the opponent', () => {
+  const g = position([man('d', 'dark', 0, 1), man('l', 'light', 7, 0)]);
+  g.captured.push(man('dark-5', 'dark', 4, 5, { nudge: true }, true));
   g.players.light.wallet = 2;
-  assert.equal(revive(g, 'dark', 'lost', 5), g);
-  assert.deepEqual(g.pieces.find(p => p.id === 'lost'), man('lost', 'dark', 1, 4));
+  assert.equal(revive(g, 'dark', 'dark-5', 5), g);
+  assert.deepEqual(g.pieces.find(p => p.id === 'dark-5'), man('dark-5', 'dark', 1, 0));
   assert.equal(g.players.light.wallet, 0);
   assert.equal(g.captured.length, 0);
-  assert.throws(() => revive(g, 'dark', 'lost'));
+  assert.throws(() => revive(g, 'dark', 'dark-5'));
 });
 
-test('revival for light uses its home edge and fails atomically on a full board', () => {
-  const g = position([man('d', 'dark', 0, 1)]);
-  g.captured.push(man('lost', 'light', 2, 3, { bomb: 5 }, true));
-  g.players.dark.wallet = 9;
-  revive(g, 'light', 'lost', 2);
-  assert.deepEqual(g.pieces.find(p => p.id === 'lost'), man('lost', 'light', 7, 2));
-  assert.equal(g.players.dark.wallet, 7);
-  const h = position([], { size: 6 });
-  for (let row = 0; row < h.size; row++) {
-    for (let col = 0; col < h.size; col++) {
-      if ((row + col) % 2) h.pieces.push(man(`${row}-${col}`, 'light', row, col));
+test('all pieces return to their starting squares, including after brainwashing and repeated revival', () => {
+  for (const size of [6, 8]) {
+    const game = createGame({ size });
+    const startingPieces = structuredClone(game.pieces);
+    game.pieces = [];
+    for (const piece of startingPieces) {
+      const side = piece.side === 'dark' ? 'light' : 'dark';
+      game.captured.push({ ...piece, side, row: 3, col: 2 });
+      assert.deepEqual(getRevivalDestination(game, side, piece.id), { row: piece.row, col: piece.col });
+      revive(game, side, piece.id, 0);
+      assert.deepEqual([game.pieces.at(-1).row, game.pieces.at(-1).col], [piece.row, piece.col]);
+      game.captured.push({ ...game.pieces.pop(), row: 4, col: 3 });
+      revive(game, side, piece.id, 0);
+      assert.deepEqual([game.pieces.at(-1).row, game.pieces.at(-1).col], [piece.row, piece.col]);
+      game.pieces.pop();
     }
   }
-  h.captured.push(man('x', 'dark', 2, 1));
-  const before = structuredClone(h);
-  assert.throws(() => revive(h, 'dark', 'x'), /No available/);
-  assert.deepEqual(h, before);
+});
+
+test('revival fails atomically when the original square is occupied', () => {
+  const game = position([man('blocker', 'light', 1, 0)]);
+  game.captured.push(man('dark-5', 'dark', 4, 5));
+  const before = structuredClone(game);
+  assert.throws(() => revive(game, 'dark', 'dark-5'), /Original revival square is occupied/);
+  assert.deepEqual(game, before);
 });
 
 test('winner is opponent when next side has no pieces or moves', () => {
-  const g = position([man('d', 'dark', 2, 1), man('l', 'light', 3, 2)]);
+  const g = position([man('d', 'dark', 2, 1), man('light-1', 'light', 3, 2)]);
   applyMove(g, 'd', 4, 3);
   assert.equal(g.winner, 'dark');
   assert.deepEqual(getLegalMoves(g, 'd'), []);
-  revive(g, 'light', 'l', 0);
+  revive(g, 'light', 'light-1', 0);
   assert.equal(g.winner, null);
   const h = position([man('d', 'dark', 0, 1), man('l', 'light', 0, 3)]);
   applyMove(h, 'd', 1, 0);

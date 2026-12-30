@@ -39,9 +39,9 @@ test('piece card modules apply their effects without changing unrelated rules', 
   assert.equal(game.pieces.find(item => item.id === 'enemy').side, 'dark');
   play(game, 'retreat', 'own', { row: 0, col: 1 });
   assert.deepEqual([game.pieces[0].row, game.pieces[0].col], [0, 1]);
-  game.captured.push(piece('lost', 'dark', 4, 3));
-  applyCard(game, 'dark', { name: 'revival', cost: 0 }, { kind: 'captured', pieceId: 'lost' });
-  assert.ok(game.pieces.some(item => item.id === 'lost'));
+  game.captured.push(piece('dark-2', 'dark', 4, 3));
+  applyCard(game, 'dark', { name: 'revival', cost: 0 }, { kind: 'captured', pieceId: 'dark-2' });
+  assert.ok(game.pieces.some(item => item.id === 'dark-2'));
 });
 
 test('player card modules preserve rewards, promotion and purchase escalation', () => {
@@ -99,20 +99,21 @@ test('game and player modifiers run in application order and expire with the gam
 
 test('piece modifiers follow brainwashing, then expire on capture and revival', () => {
   const game = position();
-  game.pieces.find(item => item.id === 'enemy').col = 2;
-  applyPower(game, 'enemy', 'nudge');
-  play(game, 'brain wash', 'enemy');
-  assert.ok(game.modifierOrder.some(entry => entry.owner === 'enemy' && entry.key === 'nudge'));
-  assert.equal(game.pieces.find(item => item.id === 'enemy').powers.nudge, true);
+  game.pieces.find(item => item.id === 'enemy').id = 'light-1';
+  game.pieces.find(item => item.id === 'light-1').col = 2;
+  applyPower(game, 'light-1', 'nudge');
+  play(game, 'brain wash', 'light-1');
+  assert.ok(game.modifierOrder.some(entry => entry.owner === 'light-1' && entry.key === 'nudge'));
+  assert.equal(game.pieces.find(item => item.id === 'light-1').powers.nudge, true);
   game.turn = 'light';
   const attacker = game.pieces.find(item => item.id === 'other');
   attacker.row = 6;
   attacker.col = 1;
   applyMove(game, 'other', 4, 3, 'capture');
-  assert.ok(!game.modifierOrder.some(entry => entry.owner === 'enemy'));
-  revive(game, 'dark', 'enemy', 0);
-  assert.deepEqual(game.pieces.find(item => item.id === 'enemy').powers, {});
-  assert.ok(!game.modifierOrder.some(entry => entry.owner === 'enemy'));
+  assert.ok(!game.modifierOrder.some(entry => entry.owner === 'light-1'));
+  revive(game, 'dark', 'light-1', 0);
+  assert.deepEqual(game.pieces.find(item => item.id === 'light-1').powers, {});
+  assert.ok(!game.modifierOrder.some(entry => entry.owner === 'light-1'));
 });
 
 test('armor prevents bomb detonation regardless of application order', () => {
@@ -153,8 +154,9 @@ test('invalid destination and unplaceable revival fail before payment', () => {
     }
   }
   full.players.dark.wallet = 3;
-  full.captured.push(piece('lost', 'dark', 4, 3));
+  full.captured.push(piece('dark-1', 'dark', 4, 3));
   const snapshot = structuredClone(full);
-  assert.throws(() => applyCard(full, 'dark', { name: 'revival', cost: 2 }, { kind: 'captured', pieceId: 'lost' }), /No available revival square/);
+  assert.deepEqual(targets(full, 'dark', 'revival'), []);
+  assert.throws(() => applyCard(full, 'dark', { name: 'revival', cost: 2 }, { kind: 'captured', pieceId: 'dark-1' }), /Invalid card target/);
   assert.deepEqual(full, snapshot);
 });

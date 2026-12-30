@@ -187,18 +187,24 @@ export function getRevivalDestination(game, side, pieceId) {
   assertSide(side);
   const captured = game.captured.find(piece => piece.id === pieceId && piece.side === side);
   if (!captured) throw new Error('Unknown captured piece');
-  for (let distance = 0; distance < game.size; distance++) {
-    const row = side === 'dark' ? distance : game.size - 1 - distance;
-    const cols = Array.from({ length: game.size }, (_, col) => col)
-      .filter(col => playable(row, col) && free(game, row, col))
-      .sort((a, b) => Math.abs(a - captured.col) - Math.abs(b - captured.col) || a - b);
-    if (cols.length) return { row, col: cols[0] };
+  // IDs encode the original side and row-major starting position, even after brainwashing.
+  const match = /^(dark|light)-([1-9]\d*)$/.exec(captured.id);
+  const homeRows = game.size === 8 ? 3 : 2;
+  const index = match ? Number(match[2]) - 1 : -1;
+  const perRow = game.size / 2;
+  if (!match || !Number.isSafeInteger(index) || index >= homeRows * perRow) {
+    throw new Error('Invalid original piece ID');
   }
-  return null;
+  const row = (match[1] === 'dark' ? 0 : game.size - homeRows) + Math.floor(index / perRow);
+  return { row, col: 2 * (index % perRow) + (row % 2 === 0 ? 1 : 0) };
 }
 
-// Revive into the nearest available row to the side's home edge, breaking ties
-// by distance to the captured column, then by column. Cost is paid by its opponent.
+export function isRevivalSquareAvailable(game, side, pieceId) {
+  const { row, col } = getRevivalDestination(game, side, pieceId);
+  return free(game, row, col);
+}
+
+// Cost is paid by the revived piece's opponent.
 export function revive(game, side, pieceId, cost = 1) {
   assertSide(side);
   if (game.continuation) throw new Error('Cannot revive during a continuation');
@@ -207,7 +213,7 @@ export function revive(game, side, pieceId, cost = 1) {
   if (index < 0) throw new Error('Unknown captured piece');
   const captured = game.captured[index];
   const destination = getRevivalDestination(game, side, pieceId);
-  if (!destination) throw new Error('No available revival square');
+  if (!free(game, destination.row, destination.col)) throw new Error('Original revival square is occupied');
   game.captured.splice(index, 1);
   game.pieces.push({ id: captured.id, side, ...destination, king: false, powers: {} });
   const opponent = game.players[opposite(side)];
