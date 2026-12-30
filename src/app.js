@@ -220,9 +220,15 @@ function render() {
   board.style.gridTemplateColumns = `repeat(${game.size}, 1fr)`;
   const moves = selectedPiece && !selectedCard ? getLegalMoves(game, selectedPiece) : [];
   const validTargets = selectedCard ? targets(game, me, selectedCard.name) : [];
-  const revivalOptions = selectedCard?.name === 'revival' ? validTargets.map((target, index) => ({
-    ...target, number: index + 1, destination: getRevivalDestination(game, me, target.pieceId)
+  const revivalOptions = selectedCard?.name === 'revival' ? validTargets.map(target => ({
+    ...target,
+    number: target.pieceId.match(/-(\d+)$/)?.[1] ?? target.pieceId,
+    destination: getRevivalDestination(game, me, target.pieceId)
   })) : [];
+  const duplicateRevivalNumbers = new Set(revivalOptions
+    .filter(option => revivalOptions.some(other => other !== option && other.number === option.number))
+    .map(option => option.number));
+  for (const option of revivalOptions) if (duplicateRevivalNumbers.has(option.number)) option.number = option.pieceId;
   // Each player sees their own side at the bottom of the board.
   const order = [...Array(game.size).keys()];
   if (me === 'dark') order.reverse();
@@ -348,11 +354,13 @@ function render() {
   pendingEvents = [];
   if (selectedCard && cardDefinition(selectedCard.name).targetKind === 'captured') {
     const container = $('human-hand');
-    for (const [index, target] of validTargets.entries()) {
+    for (const target of validTargets) {
       const button = document.createElement('button');
       button.className = 'button subtle';
-      const label = cardDefinition(selectedCard.name).targetLabel?.(target.pieceId) || `Select ${target.pieceId}`;
-      button.textContent = selectedCard.name === 'revival' ? `${index + 1}. ${label}` : label;
+      const targetName = selectedCard.name === 'revival'
+        ? revivalOptions.find(option => option.pieceId === target.pieceId).number
+        : target.pieceId;
+      button.textContent = cardDefinition(selectedCard.name).targetLabel?.(targetName) || `Select ${targetName}`;
       button.addEventListener('click', () => playHumanCard(target));
       container.append(button);
     }

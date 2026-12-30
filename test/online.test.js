@@ -251,49 +251,57 @@ test('reloading preserves card effects, pending draws and an interrupted jump', 
   }
 });
 
-test('Revival options are numbered on their matching board destinations', async () => {
+test('Revival buttons and board markers use the same piece number and destination', async () => {
   const csv = await readFile(new URL('../data/cards.csv', import.meta.url), 'utf8');
   const cards = parseCards(csv);
-  const progress = newProgress(cards);
-  progress.players.dark.wallet = 5;
-  const game = createGame(progress.settings);
-  game.players.dark.wallet = 5;
-  game.captured = [
-    { id: 'lost-1', side: 'dark', row: 4, col: 1, king: false, powers: {} },
-    { id: 'lost-2', side: 'dark', row: 5, col: 6, king: false, powers: {} }
-  ];
-  const piles = startHands(progress);
-  piles.dark = { draw: [], hand: ['revival'], discard: [], pendingDraws: 0 };
-  progress.matchInProgress = true;
-  progress.currentMatch = { game, piles, computerDifficulty: 'medium', computerLevel: null };
-  const data = new Map([['advanced-checkers-v1', JSON.stringify(progress)]]);
-  const originals = { document: globalThis.document, fetch: globalThis.fetch, localStorage: globalThis.localStorage };
-  const doc = makeDocument();
-  globalThis.document = doc;
-  globalThis.fetch = async () => ({ ok: true, text: async () => csv });
-  globalThis.localStorage = { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value) };
-  try {
-    await import('../src/app.js?revival-numbered-options');
-    for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
-    const destinations = game.captured.map(piece => getRevivalDestination(game, 'dark', piece.id));
-    assert.notDeepEqual(destinations[0], destinations[1]);
-    doc.elements['human-hand'].children.find(child => child.className === 'card').click();
-    const options = doc.elements['human-hand'].children.filter(child => child.className.includes('button'));
-    assert.deepEqual(options.map(option => option.textContent), ['1. Revive lost-1', '2. Revive lost-2']);
-    const square = destination => doc.elements.board.children[(7 - destination.row) * 8 + 7 - destination.col];
-    for (const [index, destination] of destinations.entries()) {
-      const marker = square(destination).children.find(child => child.className === 'revival-marker');
-      assert.equal(marker.textContent, String(index + 1));
-      assert.match(square(destination).attributes['aria-label'], new RegExp(`Revival options ${index + 1}`));
+  for (const [scenario, captured, labels] of [
+    ['distinct', [['dark-5', 1], ['dark-9', 6]], ['5', '9']],
+    ['brainwashed', [['dark-5', 1], ['light-5', 1]], ['dark-5', 'light-5']]
+  ]) {
+    const progress = newProgress(cards);
+    progress.players.dark.wallet = 5;
+    const game = createGame(progress.settings);
+    game.players.dark.wallet = 5;
+    game.pieces = game.pieces.filter(piece => !captured.some(([id]) => id === piece.id));
+    for (const [id, col] of [['dark-1', 0], ['dark-4', 6]]) {
+      Object.assign(game.pieces.find(piece => piece.id === id), { row: 3, col });
     }
-    options[1].click();
-    const restoredGame = JSON.parse(doc.elements['debug-output'].textContent).game;
-    assert.deepEqual(
-      { row: restoredGame.pieces.find(piece => piece.id === 'lost-2').row, col: restoredGame.pieces.find(piece => piece.id === 'lost-2').col },
-      destinations[1]
-    );
-  } finally {
-    Object.assign(globalThis, originals);
+    game.captured = captured.map(([id, col]) => ({ id, side: 'dark', row: 4, col, king: false, powers: {} }));
+    const piles = startHands(progress);
+    piles.dark = { draw: [], hand: ['revival'], discard: [], pendingDraws: 0 };
+    progress.matchInProgress = true;
+    progress.currentMatch = { game, piles, computerDifficulty: 'medium', computerLevel: null };
+    const data = new Map([['advanced-checkers-v1', JSON.stringify(progress)]]);
+    const originals = { document: globalThis.document, fetch: globalThis.fetch, localStorage: globalThis.localStorage };
+    const doc = makeDocument();
+    globalThis.document = doc;
+    globalThis.fetch = async () => ({ ok: true, text: async () => csv });
+    globalThis.localStorage = { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value) };
+    try {
+      await import(`../src/app.js?revival-numbered-options-${scenario}`);
+      for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+      const destinations = game.captured.map(piece => getRevivalDestination(game, 'dark', piece.id));
+      if (scenario === 'distinct') assert.notDeepEqual(destinations[0], destinations[1]);
+      else assert.deepEqual(destinations[0], destinations[1]);
+      doc.elements['human-hand'].children.find(child => child.className === 'card').click();
+      const options = doc.elements['human-hand'].children.filter(child => child.className.includes('button'));
+      assert.deepEqual(options.map(option => option.textContent), labels.map(label => `Revive ${label}`));
+      const square = destination => doc.elements.board.children[(7 - destination.row) * 8 + 7 - destination.col];
+      for (const destination of destinations) {
+        const marker = square(destination).children.find(child => child.className === 'revival-marker');
+        const expected = labels.filter((_, other) => destinations[other].row === destination.row && destinations[other].col === destination.col).join(', ');
+        assert.equal(marker.textContent, expected);
+        assert.match(square(destination).attributes['aria-label'], new RegExp(`Revival options ${expected}`));
+      }
+      options[1].click();
+      const restoredGame = JSON.parse(doc.elements['debug-output'].textContent).game;
+      assert.deepEqual(
+        { row: restoredGame.pieces.find(piece => piece.id === captured[1][0]).row, col: restoredGame.pieces.find(piece => piece.id === captured[1][0]).col },
+        destinations[1]
+      );
+    } finally {
+      Object.assign(globalThis, originals);
+    }
   }
 });
 
