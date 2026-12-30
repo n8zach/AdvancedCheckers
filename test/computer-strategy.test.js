@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createGame, getLegalMoves, applyMove, endContinuation } from '../src/engine.js';
 import { registerCard } from '../src/card-effects/index.js';
 import { applyCard } from '../src/effects.js';
-import { computerStrategy, evaluatePosition, searchStrategy, DIFFICULTIES, DIFFICULTY_NAMES } from '../src/computer-strategy.js';
+import { computerStrategy, evaluatePosition, searchStrategy, DIFFICULTIES, DIFFICULTY_NAMES, levelLimits } from '../src/computer-strategy.js';
 import { newProgress, loadProgress, saveProgress, playFromHand, drawReplacements, CONFIG } from '../src/progression.js';
 
 const piece = (id, side, row, col, king = false) => ({ id, side, row, col, king, powers: {} });
@@ -146,6 +146,23 @@ test('budget exhaustion returns a legal fallback and presets increase limits', (
     expert: { depth: 4, timeMs: 250, nodes: 3000 }
   });
   assert.throws(() => choose(game, [], [], { limits: { depth: 0, timeMs: 1, nodes: 1 } }), /difficulty/);
+});
+
+test('automatic levels scale all search budgets from Easy to a responsive level 20 plateau', () => {
+  assert.deepEqual(levelLimits(1), DIFFICULTIES.easy);
+  assert.deepEqual(levelLimits(20), { depth: 7, timeMs: 500, nodes: 20000 });
+  assert.deepEqual(levelLimits(21), levelLimits(20));
+  for (let level = 2; level <= 20; level++) {
+    const previous = levelLimits(level - 1);
+    const current = levelLimits(level);
+    assert.ok(current.depth >= previous.depth);
+    assert.ok(current.timeMs > previous.timeMs);
+    assert.ok(current.nodes > previous.nodes);
+  }
+  for (const level of [0, -1, 1.5, Infinity]) assert.throws(() => levelLimits(level), /difficulty/);
+  const game = position();
+  const action = computerStrategy({ game, hand: [], cardByName: lookup([]), level: 1, now: () => 0 });
+  assert.ok(legalActions(game).some(move => move.pieceId === action.pieceId && move.row === action.row && move.col === action.col));
 });
 
 test('RanDumb randomly chooses moves, card actions and continuation actions', () => {

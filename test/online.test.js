@@ -2,7 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { parseCards } from '../src/cards.js';
-import { newProgress } from '../src/progression.js';
+import { newProgress, startHands, playFromHand } from '../src/progression.js';
+import { createGame, applyMove } from '../src/engine.js';
+import { applyCard } from '../src/effects.js';
 
 class Element {
   constructor(id = '') {
@@ -36,7 +38,7 @@ const ids = ['activity-log', 'notice', 'rewards', 'record', 'game-result', 'matc
 
 function makeDocument() {
   const elements = Object.fromEntries(ids.map(id => [id, new Element(id)]));
-  elements['settings-form'].elements = Object.fromEntries(['mandatoryCapture', 'multiJump', 'size', 'computerDifficulty', 'skin', 'sound', 'motion'].map(name => [name, new Element()]));
+  elements['settings-form'].elements = Object.fromEntries(['mandatoryCapture', 'multiJump', 'size', 'computerDifficulty', 'autoAdvanceDifficulty', 'skin', 'sound', 'motion'].map(name => [name, new Element()]));
   elements['online-code'].value = '';
   return { elements, documentElement: { dataset: {} }, addEventListener() {}, getElementById: id => elements[id], createElement: () => new Element() };
 }
@@ -75,8 +77,10 @@ test('computer strategy executes through the shared action flow', async () => {
     form.listeners.submit({ preventDefault() {} });
     assert.equal(doc.elements['match-difficulty'].textContent, 'Current match difficulty: Medium');
     const square = (row, col) => doc.elements.board.children[(7 - row) * 8 + 7 - col];
+    assert.equal(savedProgress.matchInProgress, false);
     square(2, 1).click();
     square(3, 0).click();
+    assert.equal(savedProgress.matchInProgress, true);
     assert.equal(doc.elements['turn-label'].textContent, 'Computer’s turn');
     for (let i = 0; i < 100 && timers.length; i++) timers.shift()();
     assert.equal(doc.elements['turn-label'].textContent, 'Your turn');
@@ -85,7 +89,9 @@ test('computer strategy executes through the shared action flow', async () => {
     assert.equal(doc.elements.record.textContent, 'Computer run: 0 wins · 0 losses · 0 draws');
     doc.elements.draw.click();
     assert.equal(doc.elements.record.textContent, 'Computer run: 0 wins · 0 losses · 1 draws');
+    assert.equal(savedProgress.matchInProgress, false);
     assert.equal(doc.elements['game-result'].textContent, 'Match drawn.');
+    assert.match(doc.elements['game-result'].children[0].textContent, /Run record: 0 wins · 0 losses · 1 draws/);
     assert.equal(doc.elements['game-result'].hidden, false);
     doc.elements.rewards.children.at(-1).click();
     assert.equal(doc.elements.record.textContent, 'Computer run: 0 wins · 0 losses · 1 draws');
@@ -102,6 +108,144 @@ test('computer strategy executes through the shared action flow', async () => {
     assert.equal(savedProgress.runStatsVersion, 1);
     assert.deepEqual(savedProgress.players.dark.deck, newProgress(cards).players.dark.deck);
     assert.equal(savedProgress.players.dark.wallet, 0);
+  } finally {
+    Object.assign(globalThis, originals);
+  }
+});
+
+test('reloading restores the computer turn and its original match difficulty', async () => {
+  const csv = await readFile(new URL('../data/cards.csv', import.meta.url), 'utf8');
+  const cards = parseCards(csv);
+  const initial = newProgress(cards);
+  initial.players.dark.wallet = 9;
+  initial.players.light.wallet = 7;
+  initial.players.dark.deck.push('nudge');
+  initial.stats = { wins: 3, losses: 1, draws: 2 };
+  initial.settings.autoAdvanceDifficulty = true;
+  initial.difficultyLevel = 3;
+  initial.winStreak = 4;
+  const data = new Map([['advanced-checkers-v1', JSON.stringify(initial)]]);
+  const storage = { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value) };
+  const originals = { document: globalThis.document, fetch: globalThis.fetch, localStorage: globalThis.localStorage, setTimeout: globalThis.setTimeout };
+  const timers = [];
+  globalThis.fetch = async () => ({ ok: true, text: async () => csv });
+  globalThis.localStorage = storage;
+  globalThis.setTimeout = callback => { timers.push(callback); return timers.length; };
+  const settle = async () => { for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve)); };
+  try {
+    const first = makeDocument();
+    globalThis.document = first;
+    await import('../src/app.js?reload-before');
+    await settle();
+    const initialMatch = JSON.parse(data.get('advanced-checkers-v1'));
+    const resumed = makeDocument();
+    globalThis.document = resumed;
+    await import('../src/app.js?reload-unstarted');
+    await settle();
+    assert.deepEqual(JSON.parse(data.get('advanced-checkers-v1')), initialMatch);
+    const square = (row, col) => resumed.elements.board.children[(7 - row) * 8 + 7 - col];
+    square(2, 1).click();
+    square(3, 0).click();
+    const before = JSON.parse(data.get('advanced-checkers-v1'));
+    assert.equal(before.currentMatch.game.turn, 'light');
+    assert.equal(before.currentMatch.computerLevel, 3);
+    assert.equal(timers.length, 1);
+    timers.length = 0;
+
+    const second = makeDocument();
+    globalThis.document = second;
+    await import('../src/app.js?reload-after');
+    await settle();
+    assert.deepEqual(JSON.parse(data.get('advanced-checkers-v1')), before);
+    const restored = JSON.parse(second.elements['debug-output'].textContent);
+    assert.deepEqual(restored.game, before.currentMatch.game);
+    assert.deepEqual(restored.piles, before.currentMatch.piles);
+    assert.equal(second.elements['match-difficulty'].textContent, 'Current match difficulty: Level 3 · 4/5 wins');
+    assert.equal(second.elements['turn-label'].textContent, 'Computer’s turn');
+    assert.equal(timers.length, 1);
+    timers.shift()();
+    assert.notDeepEqual(JSON.parse(data.get('advanced-checkers-v1')).currentMatch, before.currentMatch);
+  } finally {
+    Object.assign(globalThis, originals);
+  }
+});
+
+test('older unfinished saves without a board resume the run without a penalty', async () => {
+  const csv = await readFile(new URL('../data/cards.csv', import.meta.url), 'utf8');
+  const progress = newProgress(parseCards(csv));
+  progress.players.dark.wallet = 9;
+  progress.winStreak = 4;
+  progress.matchInProgress = true;
+  delete progress.currentMatch;
+  const data = new Map([['advanced-checkers-v1', JSON.stringify(progress)]]);
+  const originals = { document: globalThis.document, fetch: globalThis.fetch, localStorage: globalThis.localStorage };
+  const doc = makeDocument();
+  globalThis.document = doc;
+  globalThis.fetch = async () => ({ ok: true, text: async () => csv });
+  globalThis.localStorage = { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value) };
+  try {
+    await import('../src/app.js?legacy-unfinished-match');
+    for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+    const saved = JSON.parse(data.get('advanced-checkers-v1'));
+    assert.equal(saved.players.dark.wallet, 9);
+    assert.equal(saved.winStreak, 4);
+    assert.equal(saved.stats.losses, 0);
+    assert.equal(saved.matchInProgress, false);
+    assert.ok(saved.currentMatch);
+    assert.match(doc.elements.notice.textContent, /could not be restored.*not penalized/);
+  } finally {
+    Object.assign(globalThis, originals);
+  }
+});
+
+test('reloading preserves card effects, pending draws and an interrupted jump', async () => {
+  const csv = await readFile(new URL('../data/cards.csv', import.meta.url), 'utf8');
+  const cards = parseCards(csv);
+  const progress = newProgress(cards);
+  progress.players.dark.wallet = 10;
+  progress.players.light.wallet = 6;
+  progress.stats = { wins: 4, losses: 1, draws: 2 };
+  progress.settings.computerDifficulty = 'expert';
+  const game = createGame(progress.settings);
+  game.players.dark.wallet = 10;
+  game.players.light.wallet = 6;
+  game.pieces = [
+    { id: 'd', side: 'dark', row: 2, col: 1, king: false, powers: {} },
+    { id: 'l1', side: 'light', row: 3, col: 2, king: false, powers: {} },
+    { id: 'l2', side: 'light', row: 5, col: 4, king: false, powers: {} }
+  ];
+  const piles = startHands(progress, () => 0);
+  piles.dark = { hand: ['add armor'], draw: ['nudge'], discard: [], pendingDraws: 0 };
+  applyCard(game, 'dark', cards.find(card => card.name === 'add armor'), { kind: 'piece', pieceId: 'd' });
+  playFromHand(piles.dark, 0);
+  applyMove(game, 'd', 4, 3, 'capture');
+  progress.players.dark.wallet = game.players.dark.wallet;
+  progress.matchInProgress = true;
+  progress.currentMatch = { game, piles, computerDifficulty: 'easy', computerLevel: null };
+  const data = new Map([['advanced-checkers-v1', JSON.stringify(progress)]]);
+  const before = JSON.parse(data.get('advanced-checkers-v1'));
+  const originals = { document: globalThis.document, fetch: globalThis.fetch, localStorage: globalThis.localStorage, setTimeout: globalThis.setTimeout };
+  const doc = makeDocument();
+  globalThis.document = doc;
+  globalThis.fetch = async () => ({ ok: true, text: async () => csv });
+  globalThis.localStorage = { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value) };
+  globalThis.setTimeout = () => 0;
+  try {
+    await import('../src/app.js?reload-jump');
+    for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+    const restored = JSON.parse(doc.elements['debug-output'].textContent);
+    assert.deepEqual(restored.game, before.currentMatch.game);
+    assert.deepEqual(restored.piles, before.currentMatch.piles);
+    assert.deepEqual(JSON.parse(data.get('advanced-checkers-v1')), before);
+    assert.equal(doc.elements['match-difficulty'].textContent, 'Current match difficulty: Easy');
+    assert.equal(doc.elements['end-jump'].hidden, false);
+    assert.ok(doc.elements.board.children[(7 - 4) * 8 + 7 - 3].classList.contains('selected'));
+    doc.elements['end-jump'].click();
+    const after = JSON.parse(data.get('advanced-checkers-v1'));
+    assert.equal(after.currentMatch.game.turn, 'light');
+    assert.deepEqual(after.currentMatch.piles.dark.hand, ['nudge']);
+    assert.equal(after.currentMatch.piles.dark.pendingDraws, 0);
+    assert.deepEqual(after.stats, before.stats);
   } finally {
     Object.assign(globalThis, originals);
   }

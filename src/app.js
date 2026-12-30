@@ -16,10 +16,11 @@ const UI_CONFIG = Object.freeze({ computerDelayMs: 450, computerPurchaseChance: 
 const difficultyLabel = difficulty => difficulty === 'randumb' ? 'RanDumb' : `${difficulty[0].toUpperCase()}${difficulty.slice(1)}`;
 const newRecord = () => ({ wins: 0, losses: 0, draws: 0 });
 const $ = id => document.getElementById(id);
-let cards, progress, localProgress, game, piles, computerDifficulty, selectedPiece, selectedCard, inspectedCard, retreatPiece, phase = 'loading', generation = 0, purchaseOffers = [];
+let cards, progress, localProgress, game, piles, computerDifficulty, computerLevel, selectedPiece, selectedCard, inspectedCard, retreatPiece, phase = 'loading', generation = 0, purchaseOffers = [];
 // mode: 'computer' (single player), 'host' (authoritative online player, dark) or 'guest' (mirrors host state, light).
 let mode = 'computer', me = 'dark', gameResult = null, net = null, outbox = [], onlineReady = false, connected = false;
 let onlineStats = { wins: 0, losses: 0, draws: 0 };
+let resultDetails = '';
 // Online rewards: the host holds { step, offers, shop } for both sides; guests mirror their own view in guestReward.
 let reward = null, guestReward = null;
 let presentation = loadPresentation(localStorage), pendingEvents = [];
@@ -88,7 +89,6 @@ function persist() {
 
 function syncWallets() {
   for (const side of ['dark', 'light']) progress.players[side].wallet = game.players[side].wallet;
-  persist();
 }
 
 function setText(id, text) {
@@ -103,17 +103,20 @@ function setAvatar(id, side) {
 
 function startGame() {
   generation++;
-  persist();
   pendingEvents = [];
   $('capture-effects').replaceChildren();
   reward = guestReward = null;
   game = createGame(progress.settings);
   computerDifficulty = progress.settings.computerDifficulty;
+  computerLevel = mode === 'computer' && progress.settings.autoAdvanceDifficulty ? progress.difficultyLevel : null;
   for (const side of ['dark', 'light']) game.players[side].wallet = progress.players[side].wallet;
   game.captureReward = CONFIG.captureReward;
   piles = startHands(progress);
   phase = 'playing';
   gameResult = null;
+  resultDetails = '';
+  if (mode === 'computer') progress.currentMatch = { game, piles, computerDifficulty, computerLevel };
+  persist();
   selectedPiece = selectedCard = inspectedCard = retreatPiece = null;
   $('rewards').hidden = true;
   showNotice('');
@@ -124,6 +127,21 @@ function startGame() {
   $('instruction').textContent = 'Select a piece to see its legal moves.';
   render();
   broadcast();
+}
+
+function restoreComputerMatch() {
+  generation++;
+  ({ game, piles, computerDifficulty, computerLevel } = progress.currentMatch);
+  phase = 'playing';
+  gameResult = null;
+  resultDetails = '';
+  selectedPiece = game.turn === me ? game.continuation?.pieceId ?? null : null;
+  selectedCard = inspectedCard = retreatPiece = null;
+  $('rewards').hidden = true;
+  $('instruction').textContent = selectedPiece ? afterMoveText(true) : 'Select a piece to see its legal moves.';
+  addActivity('Your computer match was restored.');
+  render();
+  if (game.turn === 'light') scheduleComputer();
 }
 
 function makeCardArt(card) {
@@ -166,7 +184,18 @@ function render() {
   $('record').textContent = `${mode === 'computer' ? 'Computer run' : 'PvP session'}: ${stats.wins} wins · ${stats.losses} losses · ${stats.draws} draws`;
   const resultBanner = $('game-result');
   const result = gameResult && resultPresentation(gameResult, me, mode === 'computer' ? 'The computer' : 'Your opponent');
-  if (resultBanner.textContent !== (result?.text || '')) resultBanner.textContent = result?.text || '';
+  const bannerText = result?.text || '';
+  if (resultBanner.dataset.result !== bannerText || resultBanner.dataset.details !== resultDetails) {
+    resultBanner.textContent = bannerText;
+    if (resultDetails) {
+      const details = document.createElement('span');
+      details.className = 'game-result-details';
+      details.textContent = resultDetails;
+      resultBanner.append(details);
+    }
+    resultBanner.dataset.result = bannerText;
+    resultBanner.dataset.details = resultDetails;
+  }
   resultBanner.hidden = !result;
   $('turn-label').textContent = phase !== 'playing' ? 'Match over' : game.turn === me ? 'Your turn' : mode === 'computer' ? 'Computer’s turn' : 'Opponent’s turn';
   $('turn-indicator').textContent = game.continuation && myTurn ? 'Optional jump available' : '';
@@ -177,7 +206,9 @@ function render() {
   setText('opponent-name', mode === 'computer' ? 'Computer' : 'Opponent');
   const matchDifficulty = $('match-difficulty');
   matchDifficulty.hidden = mode !== 'computer';
-  matchDifficulty.textContent = mode === 'computer' ? `Current match difficulty: ${difficultyLabel(computerDifficulty)}` : '';
+  matchDifficulty.textContent = mode === 'computer' ? computerLevel === null
+    ? `Current match difficulty: ${difficultyLabel(computerDifficulty)}`
+    : `Current match difficulty: Level ${computerLevel} · ${progress.winStreak}/5 wins` : '';
   setText('opponent-hand-title', mode === 'computer' ? 'Computer hand' : 'Opponent hand');
   setText('my-side', me === 'dark' ? 'Dark' : 'Light');
   setAvatar('my-avatar', me);
@@ -386,8 +417,10 @@ function perform(side, action) {
     announce(say(view => side === view.viewer ? 'You ended your jump.' : `${view.foe} ended their jump.`));
     drawReplacements(piles[side]);
   } else throw new Error('Unknown action.');
+  if (mode === 'computer') progress.matchInProgress = true;
   syncWallets();
   if (game.winner) finish(game.winner);
+  else persist();
   presentEvents(before, action);
 }
 
@@ -469,7 +502,7 @@ async function boardClick(row, col) {
 
 function computerTurn() {
   if (mode !== 'computer' || phase !== 'playing' || game.turn !== 'light') return;
-  const action = computerStrategy({ game, hand: piles.light.hand, cardByName, difficulty: computerDifficulty });
+  const action = computerStrategy({ game, hand: piles.light.hand, cardByName, difficulty: computerDifficulty, ...(computerLevel === null ? {} : { level: computerLevel }) });
   if (!action) return finish('dark');
   perform('light', action.type === 'end' ? { type: 'endJump' } : action);
   render();
@@ -499,7 +532,18 @@ function finish(result) {
     renderOnlineOver();
     return render();
   }
-  finishGame(progress, cards, result);
+  const outcome = finishGame(progress, cards, result);
+  const details = [];
+  if (outcome.advanced) details.push(`Advancing difficulty to level ${progress.difficultyLevel}`);
+  const { wallet } = progress.players.dark;
+  details.push(result === 'light' ? `Wallet: lost ${outcome.walletLost} (20% penalty); ${wallet} remaining.` : `Wallet: ${wallet} (no penalty).`);
+  if (progress.settings.autoAdvanceDifficulty) {
+    const note = result === 'light' ? ' Win streak reset.' : result === 'draw' ? ' Draws do not change the streak.' : '';
+    details.push(`Level ${progress.difficultyLevel} · ${progress.winStreak}/5 wins.${note}`);
+  }
+  const { wins, losses, draws } = progress.stats;
+  details.push(`Run record: ${wins} wins · ${losses} losses · ${draws} draws`);
+  resultDetails = details.join('\n');
   persist();
   $('instruction').textContent = resultPresentation(result, me, 'The computer').text;
   addActivity($('instruction').textContent);
@@ -822,6 +866,7 @@ function enterOnline(newMode) {
   me = newMode === 'host' ? 'dark' : 'light';
   onlineStats = { wins: 0, losses: 0, draws: 0 };
   gameResult = null;
+  resultDetails = '';
   onlineReady = connected = false;
   outbox = [];
   generation++;
@@ -835,6 +880,7 @@ function enterOnline(newMode) {
 }
 
 async function hostGame() {
+  if (!await abandonForOnline()) return;
   enterOnline('host');
   setOnlineStatus('Creating match…');
   try {
@@ -848,9 +894,24 @@ async function hostGame() {
 async function joinGame() {
   const code = $('online-code').value.trim();
   if (!code) return setOnlineStatus('Enter the host’s match code first.');
+  if (!await abandonForOnline()) return;
   enterOnline('guest');
   setOnlineStatus('Connecting…');
   try { await net.join(code); } catch (error) { connectionHandlers().onError(error); }
+}
+
+async function abandonForOnline() {
+  if (mode !== 'computer' || phase !== 'playing' || !progress.matchInProgress) return true;
+  const currentGeneration = generation;
+  if (!await dialog.confirm({
+    heading: 'Abandon computer match?',
+    text: 'Starting online play counts as a loss. You lose 20% of your wallet, rounded down (at least 1 if it is not empty), and your win streak resets.',
+    accept: 'Abandon match', cancel: 'Keep playing'
+  })) return false;
+  if (mode !== 'computer' || generation !== currentGeneration || phase !== 'playing') return false;
+  finishGame(progress, cards, 'light');
+  persist();
+  return true;
 }
 
 function leaveOnline(restart = true) {
@@ -887,17 +948,23 @@ async function startComputerMatch(newRun = false) {
   const currentGeneration = generation;
   if (phase === 'playing' && !await dialog.confirm({
     heading: newRun ? 'Start a new run?' : 'Abandon this match?',
-    text: newRun ? 'This abandons the current match and starts a new run with a cleared record.' : 'This counts as a loss and resets both decks and wallets.',
+    text: newRun ? 'This abandons the current match and starts a new run with a cleared record.' : 'This counts as a loss. You lose 20% of your wallet, rounded down (at least 1 if it is not empty), and your win streak resets.',
     accept: newRun ? 'Start new run' : 'Abandon match',
     cancel: 'Keep playing'
   })) return;
   if (mode !== 'computer' || currentGeneration !== generation) return;
-  if (phase === 'playing') { finishGame(progress, cards, 'light'); persist(); addActivity('You abandoned the match.'); }
+  let abandoned = null;
+  if (phase === 'playing') { abandoned = finishGame(progress, cards, 'light'); persist(); addActivity('You abandoned the match.'); }
   if (newRun) {
     progress.stats = newRecord();
     progress.players = newProgress(cards).players;
+    progress.difficultyLevel = 1;
+    progress.winStreak = 0;
+    progress.matchInProgress = false;
+    progress.currentMatch = null;
   }
   startGame();
+  if (abandoned && !newRun) showNotice(`The abandoned match counted as a loss. Wallet: lost ${abandoned.walletLost}; ${progress.players.dark.wallet} remaining.`);
 }
 
 async function initialize() {
@@ -906,6 +973,7 @@ async function initialize() {
     if (!response.ok) throw new Error(`Could not load card data (HTTP ${response.status}).`);
     cards = parseCards(await response.text());
     progress = localProgress = loadProgress(localStorage, cards);
+    const unrestorableMatch = progress.matchInProgress && !progress.currentMatch;
     const form = $('settings-form');
     updatePresentation();
     for (const event of ['pointerdown', 'keydown']) document.addEventListener(event, sound.unlock, { passive: true });
@@ -923,6 +991,35 @@ async function initialize() {
     for (const name of ['mandatoryCapture', 'multiJump']) form.elements[name].checked = progress.settings[name];
     form.elements.size.value = progress.settings.size;
     form.elements.computerDifficulty.value = progress.settings.computerDifficulty;
+    form.elements.autoAdvanceDifficulty.checked = progress.settings.autoAdvanceDifficulty;
+    form.elements.computerDifficulty.disabled = progress.settings.autoAdvanceDifficulty;
+    form.elements.autoAdvanceDifficulty.addEventListener('change', async () => {
+      const checkbox = form.elements.autoAdvanceDifficulty;
+      if (checkbox.checked) {
+        const currentGeneration = generation;
+        const currentMode = mode;
+        const confirmed = await dialog.confirm({
+          heading: 'Auto-advance difficulty',
+          text: 'This will start a new run at difficulty level 1.',
+          accept: 'OK', cancel: 'Cancel'
+        });
+        if (!confirmed || mode !== currentMode || generation !== currentGeneration) {
+          checkbox.checked = localProgress.settings.autoAdvanceDifficulty;
+          return;
+        }
+        localProgress.stats = newRecord();
+        localProgress.players = newProgress(cards).players;
+        localProgress.difficultyLevel = 1;
+        localProgress.winStreak = 0;
+        localProgress.matchInProgress = false;
+        localProgress.currentMatch = null;
+      }
+      localProgress.settings.autoAdvanceDifficulty = checkbox.checked;
+      form.elements.computerDifficulty.disabled = checkbox.checked;
+      saveProgress(localStorage, localProgress);
+      if (checkbox.checked && mode === 'computer') startGame();
+      else if (mode === 'computer') render();
+    });
     form.addEventListener('submit', event => {
       event.preventDefault();
       localProgress.settings.size = Number(form.elements.size.value);
@@ -949,7 +1046,12 @@ async function initialize() {
     $('new-game').addEventListener('click', () => startComputerMatch());
     $('new-run').addEventListener('click', () => startComputerMatch(true));
     wireOnline();
-    startGame();
+    if (progress.currentMatch) restoreComputerMatch();
+    else {
+      progress.matchInProgress = false;
+      startGame();
+      if (unrestorableMatch) showNotice('The previous match could not be restored because it was saved by an older version. Your run was not penalized.');
+    }
   } catch (error) {
     showNotice(`Unable to start: ${error.message}`);
     $('turn-label').textContent = 'Match unavailable';
