@@ -407,6 +407,7 @@ test('host and guest play a synchronized online game with hidden hands', async (
     for (const [doc, side] of [[hostDoc, 'dark'], [guestDoc, 'light']]) {
       assert.equal(doc.elements.record.textContent, sessionRecord(side));
       assert.equal(doc.elements['game-result'].textContent, winner === side ? 'You won!' : 'Your opponent won.');
+      assert.match(doc.elements['game-result'].children[0].textContent, /^PvP session:/);
       assert.equal(doc.elements['game-result'].hidden, false);
     }
     const pick = doc => doc.elements.rewards.children[2].children[0];
@@ -439,6 +440,7 @@ test('host and guest play a synchronized online game with hidden hands', async (
       assert.match(doc.elements.rewards.children[1].textContent, /^Purchase offers/);
       assert.equal(doc.elements.record.textContent, sessionRecord(doc === hostDoc ? 'dark' : 'light', 1));
       assert.equal(doc.elements['game-result'].textContent, 'Match drawn.');
+      assert.match(doc.elements['game-result'].children[0].textContent, /^PvP session:/);
     }
     within(hostDoc, () => hostDoc.elements.rewards.children[3].click());
     await settle();

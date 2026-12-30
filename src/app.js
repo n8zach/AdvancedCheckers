@@ -523,10 +523,12 @@ function finish(result) {
   syncWallets();
   phase = 'rewards';
   gameResult = result;
+  resultDetails = '';
   sound.play(resultPresentation(result, me).sound);
   selectedPiece = selectedCard = inspectedCard = retreatPiece = null;
   if (mode !== 'computer') {
     recordOnlineResult(result);
+    setOnlineResultDetails();
     announceOnlineResult();
     if (mode === 'host') beginOnlineRewards(result);
     renderOnlineOver();
@@ -564,6 +566,11 @@ function resultText(result, side) {
 function recordOnlineResult(result) {
   const key = result === 'draw' ? 'draws' : result === me ? 'wins' : 'losses';
   onlineStats[key]++;
+}
+
+function setOnlineResultDetails() {
+  const { wins, losses, draws } = onlineStats;
+  resultDetails = `PvP session: ${wins} wins · ${losses} losses · ${draws} draws`;
 }
 
 function announceOnlineResult() {
@@ -759,6 +766,7 @@ function receiveState({ state, log }) {
   piles = state.piles;
   phase = state.phase;
   gameResult = state.result;
+  if (mode === 'guest' && gameResult) setOnlineResultDetails();
   for (const message of log) addActivity(message);
   for (const side of ['dark', 'light']) progress.players[side].wallet = state.wallets[side];
   guestReward = state.reward;
