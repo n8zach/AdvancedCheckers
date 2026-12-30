@@ -183,6 +183,20 @@ export function awardPoints(game, side, amount) {
   return game;
 }
 
+export function getRevivalDestination(game, side, pieceId) {
+  assertSide(side);
+  const captured = game.captured.find(piece => piece.id === pieceId && piece.side === side);
+  if (!captured) throw new Error('Unknown captured piece');
+  for (let distance = 0; distance < game.size; distance++) {
+    const row = side === 'dark' ? distance : game.size - 1 - distance;
+    const cols = Array.from({ length: game.size }, (_, col) => col)
+      .filter(col => playable(row, col) && free(game, row, col))
+      .sort((a, b) => Math.abs(a - captured.col) - Math.abs(b - captured.col) || a - b);
+    if (cols.length) return { row, col: cols[0] };
+  }
+  return null;
+}
+
 // Revive into the nearest available row to the side's home edge, breaking ties
 // by distance to the captured column, then by column. Cost is paid by its opponent.
 export function revive(game, side, pieceId, cost = 1) {
@@ -192,14 +206,7 @@ export function revive(game, side, pieceId, cost = 1) {
   const index = game.captured.findIndex(piece => piece.id === pieceId && piece.side === side);
   if (index < 0) throw new Error('Unknown captured piece');
   const captured = game.captured[index];
-  let destination;
-  for (let distance = 0; distance < game.size && !destination; distance++) {
-    const row = side === 'dark' ? distance : game.size - 1 - distance;
-    const cols = Array.from({ length: game.size }, (_, col) => col)
-      .filter(col => playable(row, col) && free(game, row, col))
-      .sort((a, b) => Math.abs(a - captured.col) - Math.abs(b - captured.col) || a - b);
-    if (cols.length) destination = { row, col: cols[0] };
-  }
+  const destination = getRevivalDestination(game, side, pieceId);
   if (!destination) throw new Error('No available revival square');
   game.captured.splice(index, 1);
   game.pieces.push({ id: captured.id, side, ...destination, king: false, powers: {} });

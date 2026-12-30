@@ -1,4 +1,4 @@
-import { createGame, getLegalMoves, applyMove, endContinuation, moveBlockReason } from './engine.js';
+import { createGame, getLegalMoves, applyMove, endContinuation, moveBlockReason, getRevivalDestination } from './engine.js';
 import { parseCards, offers, purchasePrice, recordPurchase } from './cards.js';
 import { CONFIG, newProgress, loadProgress, saveProgress, startHands, playFromHand, drawReplacements, finishGame } from './progression.js';
 import { applyCard, targets, cardDefinition } from './effects.js';
@@ -220,6 +220,9 @@ function render() {
   board.style.gridTemplateColumns = `repeat(${game.size}, 1fr)`;
   const moves = selectedPiece && !selectedCard ? getLegalMoves(game, selectedPiece) : [];
   const validTargets = selectedCard ? targets(game, me, selectedCard.name) : [];
+  const revivalOptions = selectedCard?.name === 'revival' ? validTargets.map((target, index) => ({
+    ...target, number: index + 1, destination: getRevivalDestination(game, me, target.pieceId)
+  })) : [];
   // Each player sees their own side at the bottom of the board.
   const order = [...Array(game.size).keys()];
   if (me === 'dark') order.reverse();
@@ -229,16 +232,27 @@ function render() {
     square.type = 'button';
     square.className = `square ${(row + col) % 2 ? 'dark' : 'light'}`;
     square.dataset.position = `${row},${col}`;
+    const revivalNumbers = revivalOptions
+      .filter(option => option.destination?.row === row && option.destination.col === col)
+      .map(option => option.number);
     const powers = piece ? Object.entries(piece.powers).filter(([, value]) => value).map(([name, value]) => `${name}${typeof value === 'number' ? ` ${value}` : ''}`) : [];
     const indicators = piece ? pieceVisualIndicators(piece) : [];
     const powerNames = indicators.filter(indicator => indicator.key !== 'king').map(indicator => indicator.label);
-    square.setAttribute('aria-label', `Row ${row + 1}, column ${col + 1}${piece ? `, ${piece.side} ${piece.king ? 'king' : 'man'}${powerNames.length ? `, powers: ${powerNames.join(', ')}` : ''}` : ', empty'}`);
+    square.setAttribute('aria-label', `Row ${row + 1}, column ${col + 1}${piece ? `, ${piece.side} ${piece.king ? 'king' : 'man'}${powerNames.length ? `, powers: ${powerNames.join(', ')}` : ''}` : ', empty'}${revivalNumbers.length ? `, Revival options ${revivalNumbers.join(', ')}` : ''}`);
     const effects = pendingEvents.filter(event => event.row === row && event.col === col);
     for (const effect of effects) square.classList.add(`event-${effect.type}`);
     if (piece?.id === selectedPiece || piece?.id === retreatPiece) square.classList.add('selected');
     if (moves.some(move => move.row === row && move.col === col) ||
+      revivalNumbers.length > 0 ||
       (retreatPiece && cardDefinition(selectedCard.name).destinations(game, me).some(pos => pos.row === row && pos.col === col)) ||
       (!retreatPiece && piece && validTargets.some(target => target.kind === 'piece' && target.pieceId === piece.id))) square.classList.add('destination');
+    if (revivalNumbers.length) {
+      const marker = document.createElement('span');
+      marker.className = 'revival-marker';
+      marker.textContent = revivalNumbers.join(', ');
+      marker.setAttribute('aria-hidden', 'true');
+      square.append(marker);
+    }
     if (piece) {
       const token = document.createElement('span');
       token.className = `piece ${piece.side}-piece`;
@@ -334,10 +348,11 @@ function render() {
   pendingEvents = [];
   if (selectedCard && cardDefinition(selectedCard.name).targetKind === 'captured') {
     const container = $('human-hand');
-    for (const target of validTargets) {
+    for (const [index, target] of validTargets.entries()) {
       const button = document.createElement('button');
       button.className = 'button subtle';
-      button.textContent = cardDefinition(selectedCard.name).targetLabel?.(target.pieceId) || `Select ${target.pieceId}`;
+      const label = cardDefinition(selectedCard.name).targetLabel?.(target.pieceId) || `Select ${target.pieceId}`;
+      button.textContent = selectedCard.name === 'revival' ? `${index + 1}. ${label}` : label;
       button.addEventListener('click', () => playHumanCard(target));
       container.append(button);
     }
